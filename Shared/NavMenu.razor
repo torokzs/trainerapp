@@ -1,0 +1,83 @@
+﻿<div class="top-row ps-3 navbar navbar-dark">
+    <div class="container-fluid">
+        <a class="navbar-brand" href="">🏃 TrainerApp</a>
+        <button title="Navigation menu" class="navbar-toggler" @onclick="ToggleNavMenu">
+            <span class="navbar-toggler-icon"></span>
+        </button>
+    </div>
+</div>
+
+<div class="@NavMenuCssClass nav-scrollable" @onclick="ToggleNavMenu">
+    <nav class="flex-column">
+        <div class="nav-item px-3">
+            <NavLink class="nav-link" href="" Match="NavLinkMatch.All">
+                <span class="oi oi-home" aria-hidden="true"></span> @L["Dashboard"]
+            </NavLink>
+        </div>
+        <div class="nav-item px-3">
+            @if (IsLoggedIn)
+            {
+                <NavLink class="nav-link" href="activities">
+                    <span class="oi oi-list-rich" aria-hidden="true"></span> @L["Activities"]
+                </NavLink>
+            }
+            else
+            {
+                <span class="nav-link text-muted opacity-50" style="cursor:default;">
+                    <span class="oi oi-list-rich" aria-hidden="true"></span> @L["Activities"]
+                </span>
+            }
+        </div>
+        <div class="nav-item px-3">
+            @if (HasActivities)
+            {
+                <NavLink class="nav-link" href="goals">
+                    <span class="oi oi-target" aria-hidden="true"></span> @L["Goals"]
+                </NavLink>
+            }
+            else
+            {
+                <span class="nav-link text-muted opacity-50" style="cursor:default;">
+                    <span class="oi oi-target" aria-hidden="true"></span> @L["Goals"]
+                </span>
+            }
+        </div>
+        <div class="nav-item px-3">
+            @if (IsGenerating)
+            {
+                <span class="nav-link text-warning opacity-75" style="cursor:default;">
+                    <span class="spinner-border spinner-border-sm me-1" role="status"></span> @L["TrainingPlan"]
+                </span>
+            }
+            else if (IsLoggedIn)
+            {
+                <NavLink class="nav-link" href="plan">
+                    <span class="oi oi-calendar" aria-hidden="true"></span> @L["TrainingPlan"]
+                </NavLink>
+            }
+            else
+            {
+                <span class="nav-link text-muted opacity-50" style="cursor:default;">
+                    <span class="oi oi-calendar" aria-hidden="true"></span> @L["TrainingPlan"]
+                </span>
+            }
+        </div>
+    </nav>
+</div>
+
+@code {
+    [Parameter] public bool IsLoggedIn { get; set; }
+    [Parameter] public string? UserName { get; set; }
+    [Parameter] public LocalizationService L { get; set; } = null!;
+    [Parameter] public bool HasActivities { get; set; }
+    [Parameter] public bool HasPlans { get; set; }
+    [Parameter] public bool IsGenerating { get; set; }
+
+    private bool collapseNavMenu = true;
+    private string? NavMenuCssClass => collapseNavMenu ? "collapse" : null;
+
+    private void ToggleNavMenu()
+    {
+        collapseNavMenu = !collapseNavMenu;
+    }
+}

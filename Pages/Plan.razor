@@ -1,0 +1,466 @@
+@page "/plan"
+@inject UserSessionService Session
+@inject LocalizationService L
+@inject IDbContextFactory<AppDbContext> DbFactory
+
+<PageTitle>@L["TrainingPlan"] — TrainerApp</PageTitle>
+
+<h2>@L["TrainingPlanTitle"]</h2>
+
+@if (!Session.IsLoggedIn)
+{
+    <p>@L["PleaseConnect"]</p>
+}
+else if (isLoading)
+{
+    <p><em>@L["LoadingPlan"]</em></p>
+}
+else if (!plans.Any())
+{
+    <div class="alert alert-info">
+        @L["NoPlanYet"] <a href="/goals">@L["SetGoalLink"]</a> @L["AndGenerate"]
+    </div>
+}
+else
+{
+    var activePlan = selectedPlan ?? plans.FirstOrDefault();
+    var displayWorkouts = selectedPlanId == null
+        ? plans.SelectMany(p => p.Workouts).ToList()
+        : activePlan?.Workouts?.ToList() ?? new List<Workout>();
+
+    @if (plans.Count > 1)
+    {
+        <div class="mb-3">
+            <div class="btn-group btn-group-sm">
+                <button class="btn @(selectedPlanId == null ? "btn-primary" : "btn-outline-primary")"
+                        @onclick="() => SelectPlan(null)">@L["All"] (@plans.Count)</button>
+                @foreach (var p in plans)
+                {
+                    <button class="btn @(selectedPlanId == p.Id ? "btn-primary" : "btn-outline-primary")"
+                            @onclick="() => SelectPlan(p.Id)">
+                        @(p.Goal?.SportType == SportType.Run ? "🏃" : "🚴") @p.Goal?.Name
+                    </button>
+                }
+            </div>
+        </div>
+    }
+
+    @if (activePlan != null)
+    {
+        @if (selectedPlanId != null || plans.Count == 1)
+        {
+            <div class="card mb-3">
+                <div class="card-body">
+                    <div class="row">
+                        <div class="col-md-3">
+                            <h6 class="text-muted">@L["Plan"]</h6>
+                            <strong>@activePlan.Name</strong>
+                        </div>
+                        <div class="col-md-2">
+                            <h6 class="text-muted">@L["Methodology"]</h6>
+                            @activePlan.MethodologyDisplay
+                        </div>
+                        <div class="col-md-2">
+                            <h6 class="text-muted">@L["Start"]</h6>
+                            @activePlan.StartDate.ToString("MMM dd, yyyy")
+                        </div>
+                        <div class="col-md-1">
+                            <h6 class="text-muted">@L["End"]</h6>
+                            @activePlan.EndDate.ToString("MMM dd")
+                        </div>
+                        <div class="col-md-1">
+                            <h6 class="text-muted">@L["Weeks"]</h6>
+                            @activePlan.TotalWeeks
+                        </div>
+                        <div class="col-md-3">
+                            <h6 class="text-muted">@L["Progress"]</h6>
+                            @{
+                                var completed = activePlan.Workouts.Count(w => w.IsCompleted);
+                                var total = activePlan.Workouts.Count(w => w.WorkoutType != WorkoutType.Rest);
+                                var pct = total > 0 ? (completed * 100 / total) : 0;
+                            }
+                            <div class="progress">
+                                <div class="progress-bar bg-success" style="width: @pct%">@pct%</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            @* ── Phase Overview ── *@
+            var phaseGroups = displayWorkouts
+                .Where(w => w.WorkoutType != WorkoutType.Rest)
+                .GroupBy(w => w.Phase)
+                .OrderBy(g => g.Key)
+                .ToList();
+            @if (phaseGroups.Any())
+            {
+                <div class="card mb-3 border-0 bg-light">
+                    <div class="card-body py-2">
+                        <div class="d-flex gap-3 flex-wrap align-items-center">
+                            <strong class="small">@L["PhaseOverview"]:</strong>
+                            @foreach (var pg in phaseGroups)
+                            {
+                                var phaseWeeks = displayWorkouts.Where(w => w.Phase == pg.Key).Select(w => w.WeekNumber).Distinct().OrderBy(n => n).ToList();
+                                var phBadge = pg.Key switch
+                                {
+                                    TrainingPhase.Base => "bg-light text-dark border",
+                                    TrainingPhase.Build => "bg-warning text-dark",
+                                    TrainingPhase.Peak => "bg-danger",
+                                    TrainingPhase.Taper => "bg-success",
+                                    _ => "bg-secondary"
+                                };
+                                <span class="badge @phBadge">
+                                    @pg.Key W@(phaseWeeks.First())–@(phaseWeeks.Last())
+                                    (@pg.Count() @L["sessions"])
+                                </span>
+                            }
+                            <span class="small text-muted ms-auto">
+                                @L["TotalDistance"]: @displayWorkouts.Sum(w => w.TargetDistanceKm ?? 0).ToString("F0") km
+                            </span>
+                        </div>
+                    </div>
+                </div>
+            }
+
+            @* ── Weekly Volume Progression ── *@
+            var weeklyVolumes = displayWorkouts
+                .GroupBy(w => w.WeekNumber)
+                .OrderBy(g => g.Key)
+                .Select(g => new { Week = g.Key, Km = g.Sum(w => w.TargetDistanceKm ?? 0), Phase = g.First().Phase })
+                .ToList();
+            var maxVolume = weeklyVolumes.Any() ? weeklyVolumes.Max(v => v.Km) : 1;
+            @if (weeklyVolumes.Any() && maxVolume > 0)
+            {
+                <div class="card mb-3">
+                    <div class="card-header py-1 d-flex justify-content-between">
+                        <small class="fw-bold">@L["WeeklyVolume"]</small>
+                        <button class="btn btn-sm btn-link p-0" @onclick="() => showVolumeChart = !showVolumeChart">
+                            @(showVolumeChart ? L["Hide"] : L["Show"])
+                        </button>
+                    </div>
+                    @if (showVolumeChart)
+                    {
+                        <div class="card-body py-2">
+                            <div class="d-flex align-items-end gap-1" style="height: 80px;">
+                                @foreach (var wv in weeklyVolumes)
+                                {
+                                    var barHeight = maxVolume > 0 ? (wv.Km / maxVolume * 100) : 0;
+                                    var barColor = wv.Phase switch
+                                    {
+                                        TrainingPhase.Base => "#dee2e6",
+                                        TrainingPhase.Build => "#ffc107",
+                                        TrainingPhase.Peak => "#dc3545",
+                                        TrainingPhase.Taper => "#198754",
+                                        _ => "#6c757d"
+                                    };
+                                    <div class="text-center" style="flex:1; min-width:0;">
+                                        <div style="height:@(barHeight)%; background:@barColor; border-radius:2px 2px 0 0; min-height:2px;"
+                                             title="W@(wv.Week): @(wv.Km.ToString("F0")) km (@wv.Phase)"></div>
+                                        <small class="text-muted d-block" style="font-size:0.6rem;">@(wv.Km.ToString("F0"))</small>
+                                    </div>
+                                }
+                            </div>
+                            <div class="d-flex gap-1 mt-1">
+                                @foreach (var wv in weeklyVolumes)
+                                {
+                                    <small class="text-muted text-center" style="flex:1; min-width:0; font-size:0.55rem;">W@(wv.Week)</small>
+                                }
+                            </div>
+                        </div>
+                    }
+                </div>
+            }
+        }
+        else
+        {
+            @foreach (var plan in plans)
+            {
+                <div class="card mb-2">
+                    <div class="card-body py-2">
+                        <div class="d-flex justify-content-between align-items-center">
+                            <span>
+                                @(plan.Goal?.SportType == SportType.Run ? "🏃" : "🚴")
+                                <strong>@plan.Name</strong> — @plan.MethodologyDisplay
+                            </span>
+                            <span class="text-muted small">
+                                @plan.StartDate.ToString("MMM dd") – @plan.EndDate.ToString("MMM dd") (@plan.TotalWeeks @L["weeks"])
+                            </span>
+                        </div>
+                    </div>
+                </div>
+            }
+        }
+
+        <div class="mb-3">
+            <div class="btn-group btn-group-sm">
+                <button class="btn @(viewMode == "calendar" ? "btn-primary" : "btn-outline-primary")"
+                        @onclick='() => viewMode = "calendar"'>@L["Calendar"]</button>
+                <button class="btn @(viewMode == "list" ? "btn-primary" : "btn-outline-primary")"
+                        @onclick='() => viewMode = "list"'>@L["List"]</button>
+            </div>
+        </div>
+
+        @if (viewMode == "calendar")
+        {
+            var weeks = displayWorkouts.GroupBy(w => {
+                var dow = (int)w.ScheduledDate.DayOfWeek;
+                var mondayOffset = dow == 0 ? -6 : 1 - dow; // Sunday=0 maps to -6 (previous Monday)
+                return w.ScheduledDate.Date.AddDays(mondayOffset);
+            }).OrderBy(g => g.Key);
+            <div class="table-responsive">
+                <table class="table table-bordered">
+                    <thead class="table-dark">
+                        <tr>
+                            <th>@L["Week"]</th>
+                            <th>@L["Phase"]</th>
+                            <th>Mon</th>
+                            <th>Tue</th>
+                            <th>Wed</th>
+                            <th>Thu</th>
+                            <th>Fri</th>
+                            <th>Sat</th>
+                            <th>Sun</th>
+                            <th>Σ km</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @{ int weekIdx = 0; }
+                        @foreach (var week in weeks)
+                        {
+                            weekIdx++;
+                            var phase = week.First().Phase;
+                            var phaseClass = phase switch
+                            {
+                                TrainingPhase.Base => "table-light",
+                                TrainingPhase.Build => "table-warning",
+                                TrainingPhase.Peak => "table-danger",
+                                TrainingPhase.Taper => "table-success",
+                                _ => ""
+                            };
+                            var weekKm = week.Sum(w => w.TargetDistanceKm ?? 0);
+                            var weekStart = week.Key;
+
+                            <tr class="@phaseClass">
+                                <td><strong>W@(weekIdx)</strong><br/><small class="text-muted">@weekStart.ToString("MMM dd")</small></td>
+                                <td><small>@phase</small></td>
+                                @for (int d = 0; d < 7; d++)
+                                {
+                                    var dayDate = weekStart.AddDays(d);
+                                    var dayWorkouts = week.Where(w => w.ScheduledDate.Date == dayDate.Date).ToList();
+                                    <td class="small" style="min-width:100px;">
+                                        @foreach (var workout in dayWorkouts)
+                                        {
+                                            <div class="@(workout.IsCompleted ? "text-decoration-line-through text-muted" : "")"
+                                                 title="@workout.Description"
+                                                 @onclick="() => StartEditWorkout(workout)"
+                                                 style="cursor:pointer">
+                                                <strong>@(workout.SportType == SportType.Run ? "🏃" : "🚴") @workout.WorkoutTypeDisplay</strong><br />
+                                                @if (workout.TargetDistanceKm.HasValue)
+                                                {
+                                                    <span>@workout.TargetDistanceKm.Value.ToString("F1") km</span><br />
+                                                }
+                                                @if (!string.IsNullOrEmpty(workout.TargetPace))
+                                                {
+                                                    <span class="text-muted">@workout.TargetPace</span>
+                                                }
+                                            </div>
+                                            @if (workout.WorkoutType != WorkoutType.Rest)
+                                            {
+                                                @if (workout.IsCompleted)
+                                                {
+                                                    <button class="btn btn-success btn-sm mt-1"
+                                                            @onclick="() => ToggleCompleted(workout)"
+                                                            title="Click to undo">✓ Done</button>
+                                                }
+                                                else
+                                                {
+                                                    <button class="btn btn-outline-success btn-sm mt-1"
+                                                            @onclick="() => ToggleCompleted(workout)">✓</button>
+                                                }
+                                            }
+                                        }
+                                    </td>
+                                }
+                                <td><strong>@weekKm.ToString("F1")</strong></td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+        else
+        {
+            <div class="table-responsive">
+                <table class="table table-striped">
+                    <thead class="table-dark">
+                        <tr>
+                            <th>@L["Date"]</th>
+                            <th>@L["Week"]</th>
+                            <th>@L["Phase"]</th>
+                            <th>@L["Workout"]</th>
+                            <th>@L["Description"]</th>
+                            <th>@L["Distance"]</th>
+                            <th>@L["Duration"]</th>
+                            <th>@L["Pace"]</th>
+                            <th>@L["Done"]</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var w in displayWorkouts.OrderBy(w => w.ScheduledDate))
+                        {
+                            <tr class="@(w.IsCompleted ? "table-success" : (w.ScheduledDate.Date == DateTime.UtcNow.Date ? "table-info" : ""))">
+                                <td>@w.ScheduledDate.ToString("ddd MMM dd")</td>
+                                <td>W@(w.WeekNumber)</td>
+                                <td>@w.Phase</td>
+                                <td>@w.WorkoutTypeDisplay</td>
+                                <td>@w.Description</td>
+                                <td>@(w.TargetDistanceKm?.ToString("F1") ?? "--") km</td>
+                                <td>@(w.TargetDurationMinutes.HasValue ? $"{w.TargetDurationMinutes}m" : "--")</td>
+                                <td>@(w.TargetPace ?? "--")</td>
+                                <td>
+                                    @if (w.WorkoutType != WorkoutType.Rest)
+                                    {
+                                        <input type="checkbox" checked="@w.IsCompleted"
+                                               @onchange="() => ToggleCompleted(w)" />
+                                    }
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+
+        <!-- Phase Legend -->
+        <div class="mt-3 d-flex gap-3 small text-muted">
+            <span><span class="badge bg-light text-dark">Base</span> @L["PhaseLegend_Base"]</span>
+            <span><span class="badge bg-warning text-dark">Build</span> @L["PhaseLegend_Build"]</span>
+            <span><span class="badge bg-danger">Peak</span> @L["PhaseLegend_Peak"]</span>
+            <span><span class="badge bg-success">Taper</span> @L["PhaseLegend_Taper"]</span>
+        </div>
+
+        @if (!string.IsNullOrEmpty(activePlan.AiDescription))
+        {
+            <div class="card mt-4 mb-3 border-info">
+                <div class="card-header bg-info bg-opacity-10 d-flex justify-content-between align-items-center">
+                    <strong>@L["AiCoachExplanation"]</strong>
+                    <button class="btn btn-sm btn-outline-info" @onclick="() => showDescription = !showDescription">
+                        @(showDescription ? L["Hide"] : L["Show"])
+                    </button>
+                </div>
+                @if (showDescription)
+                {
+                    <div class="card-body">
+                        @foreach (var paragraph in activePlan.AiDescription.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+                        {
+                            <p>@paragraph</p>
+                        }
+                    </div>
+                }
+            </div>
+        }
+    }
+
+    @if (editingWorkout != null)
+    {
+        <div class="modal show d-block" style="background:rgba(0,0,0,0.5);">
+            <div class="modal-dialog">
+                <div class="modal-content">
+                    <div class="modal-header">
+                        <h5>@editingWorkout.Title</h5>
+                        <button type="button" class="btn-close" @onclick="CancelEditWorkout"></button>
+                    </div>
+                    <div class="modal-body">
+                        <div class="mb-3">
+                            <label class="form-label">@L["Distance"] (km)</label>
+                            <input type="number" step="0.1" class="form-control" @bind="editDistanceKm" />
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label">@L["Pace"]</label>
+                            <input type="text" class="form-control" @bind="editPace" placeholder="5:30 /km" />
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label">@L["Description"]</label>
+                            <textarea class="form-control" rows="3" @bind="editDescription"></textarea>
+                        </div>
+                    </div>
+                    <div class="modal-footer">
+                        <button class="btn btn-primary" @onclick="SaveWorkoutEdit">Save</button>
+                        <button class="btn btn-secondary" @onclick="CancelEditWorkout">@L["Cancel"]</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    }
+}
+
+@code {
+    private List<TrainingPlan> plans = new();
+    private TrainingPlan? selectedPlan;
+    private int? selectedPlanId;
+    private bool isLoading = true;
+    private string viewMode = "calendar";
+    private bool showDescription = true;
+    private bool showVolumeChart = true;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!Session.IsLoggedIn) { isLoading = false; return; }
+
+        using var db = await DbFactory.CreateDbContextAsync();
+        plans = await db.TrainingPlans
+            .Where(p => p.UserId == Session.CurrentUserId!.Value)
+            .Include(p => p.Workouts)
+            .Include(p => p.Goal)
+            .OrderByDescending(p => p.CreatedAt)
+            .ToListAsync();
+
+        selectedPlan = plans.FirstOrDefault();
+        isLoading = false;
+    }
+
+    private void SelectPlan(int? planId)
+    {
+        selectedPlanId = planId;
+        selectedPlan = planId.HasValue ? plans.FirstOrDefault(p => p.Id == planId) : plans.FirstOrDefault();
+    }
+
+    private async Task ToggleCompleted(Workout workout)
+    {
+        workout.IsCompleted = !workout.IsCompleted;
+        workout.CompletedAt = workout.IsCompleted ? DateTime.UtcNow : null;
+        workout.UpdatedAt = DateTime.UtcNow;
+        using var db = await DbFactory.CreateDbContextAsync();
+        db.Workouts.Update(workout);
+        await db.SaveChangesAsync();
+    }
+
+    private Workout? editingWorkout;
+    private double? editDistanceKm;
+    private string? editPace;
+    private string? editDescription;
+
+    private void StartEditWorkout(Workout w)
+    {
+        editingWorkout = w;
+        editDistanceKm = w.TargetDistanceKm;
+        editPace = w.TargetPace;
+        editDescription = w.Description;
+    }
+
+    private async Task SaveWorkoutEdit()
+    {
+        if (editingWorkout == null) return;
+        editingWorkout.TargetDistanceKm = editDistanceKm;
+        editingWorkout.TargetPace = editPace;
+        editingWorkout.Description = editDescription ?? "";
+        editingWorkout.UpdatedAt = DateTime.UtcNow;
+        using var db = await DbFactory.CreateDbContextAsync();
+        db.Workouts.Update(editingWorkout);
+        await db.SaveChangesAsync();
+        editingWorkout = null;
+    }
+
+    private void CancelEditWorkout() => editingWorkout = null;
+}

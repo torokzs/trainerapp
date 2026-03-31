@@ -1,0 +1,40 @@
+using System.Text.Json;
+
+namespace TrainerApp.Models;
+
+public class SchedulePreferences
+{
+    /// <summary>
+    /// Which days of the week the athlete is available to train (Mon=0 through Sun=6).
+    /// Default: all days available.
+    /// </summary>
+    public bool[] AvailableDays { get; set; } = [true, true, true, true, true, true, true];
+
+    /// <summary>Preferred day for the long run/ride (0=Mon, 5=Sat, 6=Sun). Default: Saturday.</summary>
+    public int PreferredLongRunDay { get; set; } = 5;
+
+    /// <summary>Club training day (0=Mon through 6=Sun), or null if none.</summary>
+    public int? ClubTrainingDay { get; set; }
+
+    /// <summary>Type of workout done at club (e.g., Intervals). Only relevant if ClubTrainingDay is set.</summary>
+    public WorkoutType? ClubTrainingType { get; set; }
+
+    /// <summary>Maximum training sessions per week (including club). Default: 6 (1 rest day).</summary>
+    public int MaxSessionsPerWeek { get; set; } = 6;
+
+    // Day name helpers
+    public static readonly string[] DayNames = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
+    public string ToJson() => JsonSerializer.Serialize(this);
+
+    public static SchedulePreferences FromJson(string? json)
+    {
+        if (string.IsNullOrEmpty(json)) return new SchedulePreferences();
+        try { return JsonSerializer.Deserialize<SchedulePreferences>(json) ?? new SchedulePreferences(); }
+        catch { return new SchedulePreferences(); }
+    }
+
+    public int TrainingDaysCount => AvailableDays.Count(d => d);
+
+    public List<int> GetAvailableDayIndices() => Enumerable.Range(0, 7).Where(i => AvailableDays[i]).ToList();
+}

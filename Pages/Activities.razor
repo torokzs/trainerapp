@@ -1,0 +1,163 @@
+@page "/activities"
+@inject UserSessionService Session
+@inject IDbContextFactory<AppDbContext> DbFactory
+@inject StravaService Strava
+@inject LocalizationService L
+
+<PageTitle>@L["Activities"] — TrainerApp</PageTitle>
+
+<h2>@L["Activities"]</h2>
+
+@if (!string.IsNullOrEmpty(errorMessage))
+{
+    <div class="alert alert-danger alert-dismissible fade show">@errorMessage <button type="button" class="btn-close" @onclick="() => errorMessage = null"></button></div>
+}
+@if (!string.IsNullOrEmpty(successMessage))
+{
+    <div class="alert alert-success alert-dismissible fade show">@successMessage <button type="button" class="btn-close" @onclick="() => successMessage = null"></button></div>
+}
+
+@if (!Session.IsLoggedIn)
+{
+    <p>@L["PleaseConnect"]</p>
+}
+else
+{
+    <div class="d-flex justify-content-between align-items-center mb-3">
+        <div class="btn-group">
+            <button class="btn @(filter == "all" ? "btn-primary" : "btn-outline-primary")" @onclick='() => SetFilter("all")'>@L["All"]</button>
+            <button class="btn @(filter == "run" ? "btn-success" : "btn-outline-success")" @onclick='() => SetFilter("run")'>@L["Runs"]</button>
+            <button class="btn @(filter == "ride" ? "btn-info" : "btn-outline-info")" @onclick='() => SetFilter("ride")'>@L["Rides"]</button>
+        </div>
+        <button class="btn btn-outline-primary" @onclick="SyncActivities" disabled="@isSyncing">
+            @(isSyncing ? L["Syncing"] : L["SyncFromStrava"])
+        </button>
+    </div>
+
+    @if (isLoading)
+    {
+        <p><em>@L["LoadingData"]</em></p>
+    }
+    else if (!activities.Any())
+    {
+        <div class="alert alert-info">@L["NoActivities"]</div>
+    }
+    else
+    {
+        <div class="table-responsive">
+            <table class="table table-hover">
+                <thead class="table-dark">
+                    <tr>
+                        <th>@L["Date"]</th>
+                        <th>@L["Name"]</th>
+                        <th>@L["Type"]</th>
+                        <th>@L["Distance"]</th>
+                        <th>@L["Time"]</th>
+                        <th>@L["PaceSpeed"]</th>
+                        <th>@L["AvgHR"]</th>
+                        <th>@L["Elevation"]</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var a in activities)
+                    {
+                        <tr>
+                            <td>@a.StartDate.ToString("yyyy-MM-dd")</td>
+                            <td>@a.Name</td>
+                            <td>@L[a.SportType == SportType.Run ? "Run" : "Ride"]</td>
+                            <td>@a.DistanceKm.ToString("F2") km</td>
+                            <td>@a.MovingTime.ToString(@"h\:mm\:ss")</td>
+                            <td>
+                                @if (a.SportType == SportType.Run)
+                                {
+                                    <span>@a.PacePerKm /km</span>
+                                }
+                                else
+                                {
+                                    <span>@a.SpeedKmh.ToString("F1") km/h</span>
+                                }
+                            </td>
+                            <td>@(a.AverageHeartRate?.ToString("F0") ?? "--")</td>
+                            <td>@(a.TotalElevationGain?.ToString("F0") ?? "--") m</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+
+        <div class="d-flex justify-content-between">
+            <button class="btn btn-outline-secondary" disabled="@(currentPage <= 1)" @onclick="PrevPage">@L["Previous"]</button>
+            <span class="text-muted align-self-center">@L["Page"] @currentPage</span>
+            <button class="btn btn-outline-secondary" disabled="@(!hasMore)" @onclick="NextPage">@L["Next"]</button>
+        </div>
+    }
+}
+
+@code {
+    private List<Activity> activities = new();
+    private bool isLoading = true;
+    private bool isSyncing;
+    private string? errorMessage;
+    private string? successMessage;
+    private string filter = "all";
+    private int currentPage = 1;
+    private const int PageSize = 20;
+    private bool hasMore;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (Session.IsLoggedIn) await LoadActivities();
+    }
+
+    private async Task LoadActivities()
+    {
+        isLoading = true;
+        using var db = await DbFactory.CreateDbContextAsync();
+        var query = db.Activities.Where(a => a.UserId == Session.CurrentUserId!.Value);
+
+        if (filter == "run") query = query.Where(a => a.SportType == SportType.Run);
+        else if (filter == "ride") query = query.Where(a => a.SportType == SportType.Ride);
+
+        activities = await query
+            .OrderByDescending(a => a.StartDate)
+            .Skip((currentPage - 1) * PageSize)
+            .Take(PageSize + 1)
+            .ToListAsync();
+
+        hasMore = activities.Count > PageSize;
+        if (hasMore) activities = activities.Take(PageSize).ToList();
+
+        isLoading = false;
+    }
+
+    private async Task SetFilter(string f) { filter = f; currentPage = 1; await LoadActivities(); }
+    private async Task PrevPage() { if (currentPage > 1) { currentPage--; await LoadActivities(); } }
+    private async Task NextPage() { currentPage++; await LoadActivities(); }
+
+    private async Task SyncActivities()
+    {
+        isSyncing = true;
+        errorMessage = null;
+        successMessage = null;
+        StateHasChanged();
+        try
+        {
+            using var db = await DbFactory.CreateDbContextAsync();
+            var user = await db.Users.FindAsync(Session.CurrentUserId!.Value);
+            if (user != null)
+            {
+                await Strava.SyncActivitiesAsync(user);
+                successMessage = L["SuccessSync"];
+                await LoadActivities();
+            }
+        }
+        catch (Exception)
+        {
+            errorMessage = L["ErrorSync"];
+        }
+        finally
+        {
+            isSyncing = false;
+        }
+    }
+}

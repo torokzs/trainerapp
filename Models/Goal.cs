@@ -1,0 +1,45 @@
+namespace TrainerApp.Models;
+
+public class Goal
+{
+    public int Id { get; set; }
+    public int UserId { get; set; }
+    public string Name { get; set; } = string.Empty;
+    public SportType SportType { get; set; }
+    public double TargetDistanceKm { get; set; }
+    public TimeSpan? TargetTime { get; set; }
+    public double? ElevationGainMeters { get; set; }
+    public DateTime EventDate { get; set; }
+    public bool IsActive { get; set; } = true;
+    public bool IsDeleted { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime? UpdatedAt { get; set; }
+
+    /// <summary>JSON-serialized SchedulePreferences for plan generation.</summary>
+    public string? SchedulePreferencesJson { get; set; }
+
+    public AppUser User { get; set; } = null!;
+    public TrainingPlan? TrainingPlan { get; set; }
+
+    // Helpers
+    public string TargetPacePerKm
+    {
+        get
+        {
+            if (TargetTime == null || TargetDistanceKm <= 0) return "--";
+            var secsPerKm = TargetTime.Value.TotalSeconds / TargetDistanceKm;
+            var mins = (int)(secsPerKm / 60);
+            var secs = (int)(secsPerKm % 60);
+            return $"{mins}:{secs:D2}";
+        }
+    }
+
+    public double? TargetSpeedKmh
+    {
+        get
+        {
+            if (TargetTime == null || TargetTime.Value.TotalHours <= 0) return null;
+            return TargetDistanceKm / TargetTime.Value.TotalHours;
+        }
+    }
+}

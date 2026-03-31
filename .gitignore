@@ -1,0 +1,28 @@
+# .NET build artifacts
+bin/
+obj/
+publish/
+
+# Deployment artifacts
+deploy.zip
+
+# SQLite database (contains user data and tokens)
+*.db
+*.db-shm
+*.db-wal
+
+# User secrets
+secrets.json
+
+# IDE
+.vs/
+.vscode/
+*.user
+*.suo
+
+# OS
+Thumbs.db
+.DS_Store
+
+# Backup files
+*.bak

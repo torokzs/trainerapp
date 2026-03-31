@@ -1,0 +1,312 @@
+﻿@page "/"
+@inject UserSessionService Session
+@inject LocalizationService L
+@inject IDbContextFactory<AppDbContext> DbFactory
+@inject StravaService Strava
+@inject NavigationManager NavManager
+
+<PageTitle>TrainerApp — @L["Dashboard"]</PageTitle>
+
+@if (!Session.IsLoggedIn)
+{
+    @if (authError != null)
+    {
+        <div class="alert alert-warning alert-dismissible mt-3">
+            @authError
+            <button type="button" class="btn-close" @onclick="() => authError = null"></button>
+        </div>
+    }
+    <div class="text-center mt-5">
+        <h1 class="display-4">@L["LandingTitle"]</h1>
+        <p class="lead text-muted mt-3">@((MarkupString)L["LandingSubtitle"].Replace("\n", "<br />"))</p>
+        <a href="/strava/login" class="btn btn-warning btn-lg mt-4 fw-bold px-5">
+            @L["ConnectStrava"]
+        </a>
+        <div class="row mt-5 justify-content-center">
+            <div class="col-md-3">
+                <div class="card text-center p-3 position-relative">
+                    <span class="badge bg-primary rounded-pill position-absolute top-0 start-50 translate-middle fs-6">1</span>
+                    <h5 class="mt-2">@L["Step1Title"]</h5>
+                    <p class="text-muted small">@L["Step1Desc"]</p>
+                </div>
+            </div>
+            <div class="col-md-1 d-flex align-items-center justify-content-center">
+                <span class="fs-3 text-muted">→</span>
+            </div>
+            <div class="col-md-3">
+                <div class="card text-center p-3 position-relative">
+                    <span class="badge bg-primary rounded-pill position-absolute top-0 start-50 translate-middle fs-6">2</span>
+                    <h5 class="mt-2">@L["Step2Title"]</h5>
+                    <p class="text-muted small">@L["Step2Desc"]</p>
+                </div>
+            </div>
+            <div class="col-md-1 d-flex align-items-center justify-content-center">
+                <span class="fs-3 text-muted">→</span>
+            </div>
+            <div class="col-md-3">
+                <div class="card text-center p-3 position-relative">
+                    <span class="badge bg-primary rounded-pill position-absolute top-0 start-50 translate-middle fs-6">3</span>
+                    <h5 class="mt-2">@L["Step3Title"]</h5>
+                    <p class="text-muted small">@L["Step3Desc"]</p>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+else
+{
+    <h2>@L["Dashboard"]</h2>
+
+    @if (!string.IsNullOrEmpty(errorMessage))
+    {
+        <div class="alert alert-danger alert-dismissible fade show">@errorMessage <button type="button" class="btn-close" @onclick="() => errorMessage = null"></button></div>
+    }
+    @if (!string.IsNullOrEmpty(successMessage))
+    {
+        <div class="alert alert-success alert-dismissible fade show">@successMessage <button type="button" class="btn-close" @onclick="() => successMessage = null"></button></div>
+    }
+
+    @if (isLoading)
+    {
+        <p><em>@L["LoadingData"]</em></p>
+    }
+    else
+    {
+        <div class="row mt-3">
+            <div class="col-md-3">
+                <div class="card bg-primary text-white p-3">
+                    <h6>@L["TotalActivities"]</h6>
+                    <h2>@totalActivities</h2>
+                </div>
+            </div>
+            <div class="col-md-3">
+                <div class="card bg-success text-white p-3">
+                    <h6>@L["Runs"]</h6>
+                    <h2>@totalRuns</h2>
+                </div>
+            </div>
+            <div class="col-md-3">
+                <div class="card bg-info text-white p-3">
+                    <h6>@L["Rides"]</h6>
+                    <h2>@totalRides</h2>
+                </div>
+            </div>
+            <div class="col-md-3">
+                <div class="card bg-warning text-dark p-3">
+                    <h6>@L["ActiveGoals"]</h6>
+                    <h2>@activeGoals</h2>
+                </div>
+            </div>
+        </div>
+
+        <div class="row mt-4">
+            <div class="col-md-6">
+                <div class="card">
+                    <div class="card-header d-flex justify-content-between align-items-center">
+                        <strong>@L["RecentActivities"]</strong>
+                        <button class="btn btn-sm btn-outline-primary" @onclick="SyncActivities" disabled="@isSyncing">
+                            @(isSyncing ? L["Syncing"] : L["SyncFromStrava"])
+                        </button>
+                    </div>
+                    <div class="card-body p-0">
+                        <table class="table table-striped mb-0">
+                            <thead>
+                                <tr>
+                                    <th>@L["Date"]</th>
+                                    <th>@L["Name"]</th>
+                                    <th>@L["Type"]</th>
+                                    <th>@L["Distance"]</th>
+                                    <th>@L["PaceSpeed"]</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var a in recentActivities)
+                                {
+                                    <tr>
+                                        <td>@a.StartDate.ToString("MMM dd")</td>
+                                        <td>@a.Name</td>
+                                        <td>@(a.SportType == SportType.Run ? "🏃" : "🚴")</td>
+                                        <td>@a.DistanceKm.ToString("F1") km</td>
+                                        <td>@(a.SportType == SportType.Run ? a.PacePerKm + " /km" : a.SpeedKmh.ToString("F1") + " km/h")</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+
+            <div class="col-md-6">
+                <div class="card">
+                    <div class="card-header"><strong>@L["WeekSummary"]</strong></div>
+                    <div class="card-body">
+                        <div class="row">
+                            <div class="col-6">
+                                <h6 class="text-muted">@L["Distance"]</h6>
+                                <h4>@weeklyDistanceKm.ToString("F1") km</h4>
+                            </div>
+                            <div class="col-6">
+                                <h6 class="text-muted">@L["Duration"]</h6>
+                                <h4>@weeklyDuration</h4>
+                            </div>
+                        </div>
+                        <div class="row mt-3">
+                            <div class="col-6">
+                                <h6 class="text-muted">@L["Activities"]</h6>
+                                <h4>@weeklyCount</h4>
+                            </div>
+                            <div class="col-6">
+                                <h6 class="text-muted">@L["AvgPaceRuns"]</h6>
+                                <h4>@weeklyAvgPace</h4>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                @if (upcomingWorkouts.Any())
+                {
+                    <div class="card mt-3">
+                        <div class="card-header"><strong>@L["UpcomingWorkouts"]</strong></div>
+                        <ul class="list-group list-group-flush">
+                            @foreach (var w in upcomingWorkouts)
+                            {
+                                <li class="list-group-item d-flex justify-content-between">
+                                    <span>@w.ScheduledDate.ToString("ddd MMM dd") — @w.WorkoutTypeDisplay</span>
+                                    <span class="text-muted">@(w.TargetDistanceKm?.ToString("F1") ?? "--") km</span>
+                                </li>
+                            }
+                        </ul>
+                    </div>
+                }
+            </div>
+        </div>
+    }
+}
+
+@code {
+    private bool isLoading = true;
+    private string? authError;
+
+    private static string NextStravaReset()
+    {
+        var now = DateTime.UtcNow;
+        var mins = now.Minute;
+        var nextQuarter = mins < 15 ? 15 : mins < 30 ? 30 : mins < 45 ? 45 : 60;
+        var resetUtc = new DateTime(now.Year, now.Month, now.Day, now.Hour, 0, 0, DateTimeKind.Utc).AddMinutes(nextQuarter);
+        return resetUtc.ToLocalTime().ToString("HH:mm");
+    }
+    private bool isSyncing;
+    private string? errorMessage;
+    private string? successMessage;
+    private int totalActivities, totalRuns, totalRides, activeGoals, weeklyCount;
+    private double weeklyDistanceKm;
+    private string weeklyDuration = "--";
+    private string weeklyAvgPace = "--";
+    private List<Activity> recentActivities = new();
+    private List<Workout> upcomingWorkouts = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        // Check for auth errors from OAuth redirect
+        var uri = new Uri(NavManager.Uri);
+        var query = System.Web.HttpUtility.ParseQueryString(uri.Query);
+        var error = query["error"];
+        if (!string.IsNullOrEmpty(error))
+        {
+            authError = error switch
+            {
+                "rate_limited" => L.CurrentLanguage == "hu"
+                    ? $"⚠️ Strava API korlát elérve. Az ingyenes csomag: 100 olvasási kérés/15 perc, 1000/nap. Próbáld újra {NextStravaReset()} után."
+                    : $"⚠️ Strava API rate limit reached. Free tier: 100 read requests/15 min, 1,000/day. Try again after {NextStravaReset()}.",
+                "auth_failed" => L.CurrentLanguage == "hu"
+                    ? "❌ Strava bejelentkezés sikertelen. Kérlek próbáld újra."
+                    : "❌ Strava authentication failed. Please try again.",
+                "invalid_state" => L.CurrentLanguage == "hu"
+                    ? "❌ Érvénytelen bejelentkezési kérés. Kérlek próbáld újra."
+                    : "❌ Invalid login request. Please try again.",
+                _ => L.CurrentLanguage == "hu"
+                    ? $"❌ Hiba: {error}"
+                    : $"❌ Error: {error}"
+            };
+        }
+
+        if (!Session.IsLoggedIn) { isLoading = false; return; }
+        await LoadDashboard();
+    }
+
+    private async Task LoadDashboard()
+    {
+        isLoading = true;
+        var userId = Session.CurrentUserId!.Value;
+
+        using var db = await DbFactory.CreateDbContextAsync();
+
+        totalActivities = await db.Activities.CountAsync(a => a.UserId == userId);
+        totalRuns = await db.Activities.CountAsync(a => a.UserId == userId && a.SportType == SportType.Run);
+        totalRides = await db.Activities.CountAsync(a => a.UserId == userId && a.SportType == SportType.Ride);
+        activeGoals = await db.Goals.CountAsync(g => g.UserId == userId && g.IsActive);
+
+        recentActivities = await db.Activities
+            .Where(a => a.UserId == userId)
+            .OrderByDescending(a => a.StartDate)
+            .Take(10)
+            .ToListAsync();
+
+        // Weekly stats
+        var weekAgo = DateTime.UtcNow.AddDays(-7);
+        var weekActivities = await db.Activities
+            .Where(a => a.UserId == userId && a.StartDate >= weekAgo)
+            .ToListAsync();
+
+        weeklyCount = weekActivities.Count;
+        weeklyDistanceKm = weekActivities.Sum(a => a.DistanceKm);
+        var totalSecs = weekActivities.Sum(a => a.MovingTimeSeconds);
+        var ts = TimeSpan.FromSeconds(totalSecs);
+        weeklyDuration = $"{(int)ts.TotalHours}h {ts.Minutes}m";
+
+        var runs = weekActivities.Where(a => a.SportType == SportType.Run).ToList();
+        if (runs.Any() && runs.Sum(a => a.DistanceKm) > 0)
+        {
+            var avgPace = runs.Sum(a => a.MovingTimeSeconds) / runs.Sum(a => a.DistanceKm);
+            weeklyAvgPace = $"{(int)(avgPace / 60)}:{(int)(avgPace % 60):D2} /km";
+        }
+
+        // Upcoming workouts
+        var today = DateTime.UtcNow.Date;
+        upcomingWorkouts = await db.Workouts
+            .Include(w => w.TrainingPlan)
+            .Where(w => w.TrainingPlan.UserId == userId && w.ScheduledDate >= today && !w.IsCompleted)
+            .OrderBy(w => w.ScheduledDate)
+            .Take(5)
+            .ToListAsync();
+
+        isLoading = false;
+    }
+
+    private async Task SyncActivities()
+    {
+        isSyncing = true;
+        errorMessage = null;
+        successMessage = null;
+        StateHasChanged();
+        try
+        {
+            using var db = await DbFactory.CreateDbContextAsync();
+            var user = await db.Users.FindAsync(Session.CurrentUserId!.Value);
+            if (user != null)
+            {
+                await Strava.SyncActivitiesAsync(user);
+                successMessage = L["SuccessSync"];
+                await LoadDashboard();
+            }
+        }
+        catch (Exception)
+        {
+            errorMessage = L["ErrorSync"];
+        }
+        finally
+        {
+            isSyncing = false;
+        }
+    }
+}
