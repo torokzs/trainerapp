@@ -1,21 +1,28 @@
 @import url('open-iconic/font/css/open-iconic-bootstrap.min.css');
 
-html, body {
-    font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif;
+:root {
+    --diary-paper: #f6f7f2;
+    --diary-ink: #162e2c;
+    --diary-muted: #48605c;
+    --diary-teal: #15584d;
+    --diary-mint: #e4efe8;
+    --diary-rule: #c5d1c9;
 }
 
-h1:focus {
-    outline: none;
+html, body {
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    background: var(--diary-paper);
+    color: var(--diary-ink);
 }
 
 a, .btn-link {
-    color: #0071c1;
+    color: var(--diary-teal);
 }
 
 .btn-primary {
     color: #fff;
-    background-color: #1b6ec2;
-    border-color: #1861ac;
+    background-color: var(--diary-teal);
+    border-color: var(--diary-teal);
 }
 
 .btn:focus, .btn:active:focus, .btn-link.nav-link:focus, .form-control:focus, .form-check-input:focus {
@@ -24,6 +31,17 @@ a, .btn-link {
 
 .content {
     padding-top: 1.1rem;
+    padding-bottom: 3rem;
+    min-width: 0;
+}
+
+.page main {
+    min-width: 0;
+}
+
+:is(a, button, summary, select, input, textarea, [tabindex]):focus-visible {
+    outline: 3px solid #0065ad;
+    outline-offset: 3px;
 }
 
 .valid.modified:not([type=checkbox]) {
@@ -67,30 +85,276 @@ a, .btn-link {
         content: "An error has occurred."
     }
 
-/* Mobile responsive - calendar view */
-@media (max-width: 768px) {
-    .table-responsive table {
-        font-size: 0.75rem;
-    }
-    .table-responsive td,
-    .table-responsive th {
-        padding: 0.25rem;
-        min-width: 70px !important;
-    }
-    .top-row {
-        flex-wrap: wrap;
-        gap: 0.5rem;
-    }
-    .card-body .row > [class*="col-md-"] {
-        margin-bottom: 0.5rem;
-    }
+.diary {
+    container-type: inline-size;
+    max-width: 85rem;
+    margin-inline: auto;
+    overflow-wrap: anywhere;
 }
 
-/* Loading animation */
-@keyframes pulse {
-    0%, 100% { opacity: 1; }
-    50% { opacity: 0.5; }
+.today-page { max-width: 62rem; }
+.diary h1, .content > h1 {
+    font-weight: 720;
+    letter-spacing: -.035em;
+    font-size: clamp(2rem, 1.65rem + 1.8vw, 3.25rem);
+    line-height: 1.08;
 }
-.generating-pulse {
-    animation: pulse 2s ease-in-out infinite;
+.diary h2, .race-form h2 { font-weight: 680; letter-spacing: -.025em; }
+.diary-heading {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: .3rem 1rem;
+    margin: .5rem 0 1.5rem;
+}
+.diary-heading h1 { margin: 0; }
+.diary-heading time, .diary-note, .session-goal, .day-off { color: var(--diary-muted); }
+.diary-intro {
+    padding-block: clamp(1.5rem, 7cqi, 5rem);
+    border-block-start: 1px solid var(--diary-rule);
+}
+.diary-intro h1, .diary-intro h2 { max-width: 20ch; }
+.diary-lead {
+    max-width: 55ch;
+    margin: .8rem 0 1.6rem;
+    font-size: clamp(1.05rem, 2.6cqi, 1.35rem);
+    line-height: 1.5;
+}
+.diary-note { max-width: 63ch; }
+.diary-intro .diary-note { margin: 1.25rem 0 0; }
+
+.diary-button, .session-action, .week-toolbar button {
+    min-height: 2.75rem;
+    min-width: 2.75rem;
+    max-width: 100%;
+    padding: .55rem .95rem;
+    border: 1px solid var(--diary-teal);
+    border-radius: .4rem;
+    font: inherit;
+    font-weight: 650;
+    line-height: 1.25;
+    cursor: pointer;
+    overflow-wrap: anywhere;
+}
+.diary-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--diary-teal);
+    color: white;
+    text-decoration: none;
+}
+.diary-button:hover { background: #103f38; color: white; }
+.diary-link {
+    display: inline-block;
+    min-height: 2.75rem;
+    padding-block: .7rem;
+    text-underline-offset: .18em;
+    font-weight: 650;
+}
+.diary-intro .diary-link { margin-inline-end: .75rem; }
+.diary-intro .diary-button { margin-inline-end: .75rem; }
+.diary button:disabled, .race-form button:disabled { opacity: .58; cursor: default; }
+.diary-status:not(:empty), .diary-error {
+    margin: .75rem 0;
+    padding: .8rem 1rem;
+    border: 1px solid var(--diary-rule);
+    background: white;
+}
+.diary-error { color: #87251d; }
+.diary-status:empty { margin: 0; }
+.session-sheet {
+    background: var(--diary-ink);
+    color: white;
+    padding: clamp(1.15rem, 4.4cqi, 3rem);
+    border-radius: .65rem;
+    margin: 0 0 1rem;
+}
+.sheet-heading {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: .5rem 1rem;
+}
+.sheet-heading h2 {
+    max-width: 27ch;
+    margin: 0;
+    font-size: clamp(1.75rem, 5.2cqi, 3.1rem);
+    line-height: 1.13;
+}
+.sheet-sport { color: #c3e6cb; font-weight: 650; }
+.session-facts {
+    display: flex;
+    gap: .8rem 2rem;
+    flex-wrap: wrap;
+    margin: 1.5rem 0;
+    padding: 1rem 0;
+    border-block: 1px solid #617973;
+}
+.session-facts dt { font-size: .9rem; color: #cbd9d1; font-weight: 500; }
+.session-facts dd { margin: .15rem 0 0; font-size: 1.16rem; font-weight: 650; }
+.session-sheet h3 { font-weight: 650; font-size: 1.05rem; margin-bottom: .35rem; }
+.sheet-goal { margin-bottom: 1rem; }
+.sheet-purpose { max-width: 65ch; color: #e6eee8; white-space: pre-line; }
+.sheet-actions, .editor-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1rem; margin-top: 1.3rem; }
+.sheet-complete { background: #d3efae; color: var(--diary-ink); border-color: #d3efae; }
+.sheet-complete:hover { background: #e7f8d3; color: var(--diary-ink); }
+.sheet-complete:focus-visible { outline-color: white; }
+
+.calendar-controls, .week-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem 2rem;
+}
+.calendar-controls {
+    padding: 1rem 0;
+    border-block: 1px solid var(--diary-rule);
+}
+.goal-filter { flex: 1 1 15rem; min-width: 0; max-width: 26rem; }
+.goal-filter label, .plan-progress label { font-weight: 650; }
+.goal-filter select { margin-top: .3rem; }
+.plan-progress {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: .35rem .7rem;
+    align-items: baseline;
+    flex: 1 1 12rem;
+    max-width: 20rem;
+}
+.plan-progress span { font-size: .9rem; color: var(--diary-muted); }
+.plan-progress progress {
+    grid-column: 1 / -1;
+    width: 100%;
+    height: .65rem;
+    accent-color: var(--diary-teal);
+}
+.week-toolbar { margin: 1.5rem 0 1rem; }
+.week-toolbar h2 { margin: 0; font-size: clamp(1.25rem, 3.4cqi, 1.8rem); }
+.week-toolbar nav { display: flex; flex-wrap: wrap; gap: .35rem; }
+.week-focus { max-width: 70ch; margin: .45rem 0 1rem; color: var(--diary-ink); }
+.week-toolbar button, .diary-button.secondary {
+    color: var(--diary-ink);
+    border-color: #81958c;
+    background: transparent;
+}
+.week-toolbar .week-arrow { font-size: 1.3rem; padding: .35rem .6rem; }
+.week-toolbar button:hover:not(:disabled), .diary-button.secondary:hover, .session-action:hover:not(:disabled) {
+    background: var(--diary-mint);
+    color: var(--diary-ink);
+}
+.week-agenda {
+    border-block-start: 1px solid var(--diary-rule);
+}
+.agenda-day {
+    min-width: 0;
+    padding: .85rem 0;
+    display: grid;
+    grid-template-columns: minmax(0, 26%) minmax(0, 1fr);
+    gap: .5rem .85rem;
+    align-content: start;
+    border-block-end: 1px solid var(--diary-rule);
+}
+.agenda-day h3 { margin: 0; font-size: .95rem; line-height: 1.35; }
+.agenda-day time { display: grid; gap: .15rem; }
+.agenda-day time span:first-child { font-weight: 700; }
+.agenda-day time span:last-child { color: var(--diary-muted); font-weight: 450; }
+.agenda-day h3 small { display: inline-block; margin-top: .3rem; color: var(--diary-teal); font-weight: 700; }
+.agenda-session, .day-off {
+    grid-column: 2;
+    min-width: 0;
+}
+.day-off { margin: 0; font-size: .95rem; }
+.agenda-session + .agenda-session { border-top: 1px dashed var(--diary-rule); padding-top: .85rem; }
+.agenda-session h4 { font-size: 1.1rem; font-weight: 680; margin: .25rem 0; }
+.session-kind { color: var(--diary-teal); font-size: .85rem; font-weight: 650; }
+.session-kind:is(.intervals, .tempo) { color: #8d401b; }
+.session-kind:is(.long, .race) { color: #344990; }
+.session-kind:is(.rest, .recovery) { color: var(--diary-muted); }
+.session-target { display: flex; flex-wrap: wrap; gap: .2rem .65rem; margin: .4rem 0; font-variant-numeric: tabular-nums; }
+.session-target:empty { display: none; }
+.session-goal { font-size: .9rem; margin-bottom: 0; }
+.agenda-session summary, .race-form summary, .plan-notes summary {
+    width: fit-content;
+    max-width: 100%;
+    min-height: 2.75rem;
+    padding-block: .65rem;
+    color: var(--diary-teal);
+    cursor: pointer;
+    font-weight: 600;
+}
+.agenda-session details p, .plan-notes p { white-space: pre-line; }
+.session-action {
+    display: block;
+    padding: .5rem .65rem;
+    font-size: .93rem;
+    background: transparent;
+    color: var(--diary-teal);
+    border-color: #81958c;
+}
+.agenda-session details[open] { margin-bottom: .65rem; }
+.completed-session .completion { background: var(--diary-mint); }
+.workout-editor {
+    margin: 1rem 0;
+    padding: clamp(1rem, 3cqi, 1.65rem);
+    background: white;
+    border: 1px solid var(--diary-rule);
+}
+.editor-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr)); gap: .8rem; }
+.workout-editor label, .race-form fieldset > label {
+    display: block;
+    margin-bottom: .85rem;
+    font-weight: 600;
+}
+:is(.diary, .race-form) :is(.form-control, .form-select) {
+    min-height: 2.75rem;
+    min-width: 0;
+    width: 100%;
+    max-width: 100%;
+    margin-top: .3rem;
+    font-size: 1rem;
+    color: var(--diary-ink);
+    border-color: #81958c;
+}
+.race-form { max-width: 62rem; margin: 1.5rem 0; overflow-wrap: anywhere; }
+.race-form fieldset {
+    min-width: 0;
+    padding: 1rem clamp(.8rem, 2vw, 1.6rem);
+    margin: 1rem 0;
+    border: 1px solid var(--diary-rule);
+    background: #fff;
+}
+.race-form legend { float: none; width: auto; padding: 0 .3rem; font-size: 1.25rem; font-weight: 650; }
+.race-form fieldset > .d-flex { margin-bottom: 1rem; }
+.race-form :is(p, details) { max-width: 70ch; }
+.race-form :is(button, label:has(input[type="checkbox"])) { min-height: 2.75rem; }
+.race-form label:has(input[type="checkbox"]) { display: inline-block; padding-block: .65rem; cursor: pointer; }
+.race-form input[type="checkbox"] { width: 1.15rem; height: 1.15rem; vertical-align: -.2em; accent-color: var(--diary-teal); }
+.race-form h3 { font-size: 1.25rem; font-weight: 650; }
+.race-form form, .race-form fieldset > *, .race-form .d-flex > * { min-width: 0; }
+
+@media (min-width: 56rem) {
+    .race-form fieldset {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        column-gap: 1.4rem;
+    }
+    .race-form fieldset > :is(p, div) { grid-column: 1 / -1; }
+}
+
+@container (min-width: 55rem) {
+    .week-agenda {
+        display: grid;
+        grid-template-columns: repeat(7, minmax(0, 1fr));
+        border: 1px solid var(--diary-rule);
+        background: white;
+    }
+    .agenda-day { display: block; min-height: 15rem; padding: .8rem .65rem; border-block-end: 0; }
+    .agenda-day + .agenda-day { border-inline-start: 1px solid var(--diary-rule); }
+    .agenda-day h3 { min-height: 5rem; border-block-end: 1px solid var(--diary-rule); margin-bottom: .8rem; }
+    .current-day { background: #edf4ee; }
+    .agenda-session + .agenda-session { margin-top: .85rem; }
 }

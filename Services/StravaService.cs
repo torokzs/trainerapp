@@ -1,4 +1,9 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Serialization;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using TrainerApp.Data;
@@ -6,315 +11,265 @@ using TrainerApp.Models;
 
 namespace TrainerApp.Services;
 
-public class StravaRateLimitInfo
+public sealed record StravaActivitySummary(
+    [property: JsonPropertyName("id")] long Id,
+    [property: JsonPropertyName("name")] string? Name,
+    [property: JsonPropertyName("sport_type")] string? Sport,
+    [property: JsonPropertyName("start_date")] DateTimeOffset Start,
+    [property: JsonPropertyName("distance")] double Meters,
+    [property: JsonPropertyName("moving_time")] int Seconds);
+
+public sealed class StravaService(HttpClient http, IOptions<StravaSettings> options,
+    IDbContextFactory<AppDbContext> factory, StravaRequestGate gate, StravaLogins logins,
+    IDataProtectionProvider protection)
 {
-    public int ReadUsage15Min { get; set; }
-    public int ReadLimit15Min { get; set; } = 100;
-    public int ReadUsageDaily { get; set; }
-    public int ReadLimitDaily { get; set; } = 1000;
-    public int Remaining15Min => ReadLimit15Min - ReadUsage15Min;
-    public int RemainingDaily => ReadLimitDaily - ReadUsageDaily;
-    public bool IsNearLimit => Remaining15Min <= 5 || RemainingDaily <= 10;
+    private const string Host = "https://www.strava.com";
+    public const int PageSize = 20;
+    private readonly StravaSettings settings = options.Value;
+    private readonly IDataProtector tokens = protection.CreateProtector("TrainerApp.Strava.OAuthTokens.v1");
+    private const string ProtectedPrefix = "dp1:";
 
-    public DateTime NextResetUtc
+    public string GetAuthorizationUrl(string state) =>
+        $"{Host}/oauth/authorize?client_id={Uri.EscapeDataString(settings.ClientId)}" +
+        $"&redirect_uri={Uri.EscapeDataString(settings.RedirectUri)}&response_type=code" +
+        $"&scope=read,activity:read&approval_prompt=force&state={Uri.EscapeDataString(state)}";
+
+    public async Task<StravaLogins.Login> SignInAsync(string code, CancellationToken ct)
     {
-        get
-        {
-            var now = DateTime.UtcNow;
-            var mins = now.Minute;
-            var nextQuarter = mins < 15 ? 15 : mins < 30 ? 30 : mins < 45 ? 45 : 60;
-            return new DateTime(now.Year, now.Month, now.Day, now.Hour, 0, 0, DateTimeKind.Utc)
-                .AddMinutes(nextQuarter);
-        }
-    }
-
-    public string NextResetLocal => NextResetUtc.ToLocalTime().ToString("HH:mm");
-}
-
-public class StravaService
-{
-    private readonly HttpClient _http;
-    private readonly StravaSettings _settings;
-    private readonly IServiceScopeFactory _scopeFactory;
-    private readonly ILogger<StravaService> _logger;
-
-    private const string BaseUrl = "https://www.strava.com";
-    private const string ApiUrl = "https://www.strava.com/api/v3";
-
-    // Track rate limits across calls within this scoped instance
-    private readonly StravaRateLimitInfo _rateLimit = new();
-
-    public StravaService(HttpClient http, IOptions<StravaSettings> settings,
-        IServiceScopeFactory scopeFactory, ILogger<StravaService> logger)
-    {
-        _http = http;
-        _settings = settings.Value;
-        _scopeFactory = scopeFactory;
-        _logger = logger;
-    }
-
-    public string GetAuthorizationUrl(string? state = null)
-    {
-        var url = $"{BaseUrl}/oauth/authorize?client_id={_settings.ClientId}" +
-               $"&redirect_uri={Uri.EscapeDataString(_settings.RedirectUri)}" +
-               "&response_type=code&scope=read,activity:read_all&approval_prompt=force";
-        if (!string.IsNullOrEmpty(state))
-            url += $"&state={Uri.EscapeDataString(state)}";
-        return url;
-    }
-
-    public async Task<AppUser?> ExchangeCodeAsync(string code)
-    {
-        var payload = new Dictionary<string, string>
-        {
-            ["client_id"] = _settings.ClientId,
-            ["client_secret"] = _settings.ClientSecret,
-            ["code"] = code,
-            ["grant_type"] = "authorization_code"
-        };
-
-        var response = await _http.PostAsync($"{BaseUrl}/oauth/token", new FormUrlEncodedContent(payload));
-        UpdateRateLimits(response);
-
-        if (response.StatusCode == System.Net.HttpStatusCode.TooManyRequests)
-        {
-            _logger.LogWarning("Strava rate limit hit during auth. Next reset: {Reset}", _rateLimit.NextResetLocal);
-            return new AppUser { Id = -429 };
-        }
-
-        if (!response.IsSuccessStatusCode)
-        {
-            _logger.LogError("Strava token exchange failed: {Status}", response.StatusCode);
-            return null;
-        }
-
-        var json = await response.Content.ReadFromJsonAsync<JsonElement>();
-
-        var athleteId = json.GetProperty("athlete").GetProperty("id").GetInt64();
-        var firstName = json.GetProperty("athlete").GetProperty("firstname").GetString() ?? "";
-        var lastName = json.GetProperty("athlete").GetProperty("lastname").GetString() ?? "";
-        var profile = json.GetProperty("athlete").GetProperty("profile").GetString();
-        var accessToken = json.GetProperty("access_token").GetString()!;
-        var refreshToken = json.GetProperty("refresh_token").GetString()!;
-        var expiresAt = DateTimeOffset.FromUnixTimeSeconds(json.GetProperty("expires_at").GetInt64()).UtcDateTime;
-
-        using var scope = _scopeFactory.CreateScope();
-        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-
-        var user = await db.Users.FirstOrDefaultAsync(u => u.StravaAthleteId == athleteId);
-        if (user == null)
-        {
-            user = new AppUser { StravaAthleteId = athleteId };
-            db.Users.Add(user);
-        }
-
-        user.FirstName = firstName;
-        user.LastName = lastName;
-        user.ProfileImageUrl = profile;
-        user.AccessToken = accessToken;
-        user.RefreshToken = refreshToken;
-        user.TokenExpiresAt = expiresAt;
-
-        await db.SaveChangesAsync();
-        return user;
-    }
-
-    private void UpdateRateLimits(HttpResponseMessage response)
-    {
-        // Read the "non-upload" (read) rate limits — these are the stricter ones for activity fetching
-        if (response.Headers.TryGetValues("X-ReadRateLimit-Limit", out var readLimits))
-        {
-            var parts = string.Join("", readLimits).Split(',');
-            if (parts.Length >= 2)
-            {
-                int.TryParse(parts[0], out var l15); _rateLimit.ReadLimit15Min = l15 > 0 ? l15 : 100;
-                int.TryParse(parts[1], out var ld); _rateLimit.ReadLimitDaily = ld > 0 ? ld : 1000;
-            }
-        }
-        if (response.Headers.TryGetValues("X-ReadRateLimit-Usage", out var readUsage))
-        {
-            var parts = string.Join("", readUsage).Split(',');
-            if (parts.Length >= 2)
-            {
-                int.TryParse(parts[0], out var u15); _rateLimit.ReadUsage15Min = u15;
-                int.TryParse(parts[1], out var ud); _rateLimit.ReadUsageDaily = ud;
-            }
-        }
-        // Fallback to overall limits if read-specific headers missing
-        else if (response.Headers.TryGetValues("X-RateLimit-Usage", out var overallUsage))
-        {
-            var parts = string.Join("", overallUsage).Split(',');
-            if (parts.Length >= 2)
-            {
-                int.TryParse(parts[0], out var u15); _rateLimit.ReadUsage15Min = u15;
-                int.TryParse(parts[1], out var ud); _rateLimit.ReadUsageDaily = ud;
-            }
-        }
-
-        _logger.LogDebug("Strava rate: {Used15}/{Limit15} (15min), {UsedDay}/{LimitDay} (daily), remaining: {Rem15} / {RemDay}",
-            _rateLimit.ReadUsage15Min, _rateLimit.ReadLimit15Min,
-            _rateLimit.ReadUsageDaily, _rateLimit.ReadLimitDaily,
-            _rateLimit.Remaining15Min, _rateLimit.RemainingDaily);
-    }
-
-    public async Task DeauthorizeAsync(string accessToken)
-    {
+        using var response = await PostTokenAsync("authorization_code", "code", code, ct);
+        RequireSuccess(response);
+        var grant = await ReadAsync<Grant>(response, ct);
+        if (grant.Athlete is not { Id: > 0 } athlete) throw new StravaException(StravaFailure.Unavailable);
+        var mutex = gate.ForAthlete(athlete.Id);
+        await mutex.WaitAsync(ct);
         try
         {
-            var payload = new Dictionary<string, string> { ["access_token"] = accessToken };
-            await _http.PostAsync($"{BaseUrl}/oauth/deauthorize", new FormUrlEncodedContent(payload));
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "Strava deauthorize failed (non-critical)");
-        }
-    }
-
-    public async Task<bool> RefreshTokenIfNeeded(AppUser user)
-    {
-        if (user.TokenExpiresAt > DateTime.UtcNow.AddMinutes(5))
-            return true;
-
-        var payload = new Dictionary<string, string>
-        {
-            ["client_id"] = _settings.ClientId,
-            ["client_secret"] = _settings.ClientSecret,
-            ["refresh_token"] = user.RefreshToken,
-            ["grant_type"] = "refresh_token"
-        };
-
-        var response = await _http.PostAsync($"{BaseUrl}/oauth/token", new FormUrlEncodedContent(payload));
-        UpdateRateLimits(response);
-        if (!response.IsSuccessStatusCode) return false;
-
-        var json = await response.Content.ReadFromJsonAsync<JsonElement>();
-        user.AccessToken = json.GetProperty("access_token").GetString()!;
-        user.RefreshToken = json.GetProperty("refresh_token").GetString()!;
-        user.TokenExpiresAt = DateTimeOffset.FromUnixTimeSeconds(json.GetProperty("expires_at").GetInt64()).UtcDateTime;
-
-        using var scope = _scopeFactory.CreateScope();
-        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-        db.Users.Update(user);
-        await db.SaveChangesAsync();
-
-        return true;
-    }
-
-    public async Task<List<Activity>> FetchActivitiesAsync(AppUser user, int page = 1, int perPage = 200, long? after = null)
-    {
-        await RefreshTokenIfNeeded(user);
-
-        var url = $"{ApiUrl}/athlete/activities?page={page}&per_page={perPage}";
-        if (after.HasValue)
-            url += $"&after={after.Value}";
-
-        var request = new HttpRequestMessage(HttpMethod.Get, url);
-        request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", user.AccessToken);
-
-        var response = await _http.SendAsync(request);
-        UpdateRateLimits(response);
-
-        if (response.StatusCode == System.Net.HttpStatusCode.TooManyRequests)
-        {
-            _logger.LogWarning("Rate limited fetching activities. Next reset: {Reset}", _rateLimit.NextResetLocal);
-            return new();
-        }
-
-        if (!response.IsSuccessStatusCode)
-        {
-            _logger.LogError("Failed to fetch activities: {Status}", response.StatusCode);
-            return new();
-        }
-
-        var items = await response.Content.ReadFromJsonAsync<JsonElement>();
-        var activities = new List<Activity>();
-
-        foreach (var item in items.EnumerateArray())
-        {
-            var type = item.GetProperty("type").GetString();
-            if (type != "Run" && type != "Ride") continue;
-
-            activities.Add(new Activity
+            await using var db = await factory.CreateDbContextAsync(ct);
+            var user = await db.Users.SingleOrDefaultAsync(u => u.StravaAthleteId == athlete.Id, ct);
+            if (user == null)
             {
-                StravaActivityId = item.GetProperty("id").GetInt64(),
-                UserId = user.Id,
-                SportType = type == "Run" ? SportType.Run : SportType.Ride,
-                Name = item.GetProperty("name").GetString() ?? "",
-                DistanceMeters = item.GetProperty("distance").GetDouble(),
-                ElapsedTimeSeconds = item.GetProperty("elapsed_time").GetInt32(),
-                MovingTimeSeconds = item.GetProperty("moving_time").GetInt32(),
-                AverageSpeed = item.TryGetProperty("average_speed", out var spd) ? spd.GetDouble() : null,
-                MaxSpeed = item.TryGetProperty("max_speed", out var mspd) ? mspd.GetDouble() : null,
-                AverageHeartRate = item.TryGetProperty("average_heartrate", out var ahr) ? ahr.GetDouble() : null,
-                MaxHeartRate = item.TryGetProperty("max_heartrate", out var mhr) ? mhr.GetDouble() : null,
-                TotalElevationGain = item.TryGetProperty("total_elevation_gain", out var elev) ? elev.GetDouble() : null,
-                StartDate = DateTime.Parse(item.GetProperty("start_date").GetString()!).ToUniversalTime()
-            });
-        }
-
-        return activities;
-    }
-
-    public async Task SyncActivitiesAsync(AppUser user)
-    {
-        using var scope = _scopeFactory.CreateScope();
-        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-
-        // Only sync last 90 days — that's all the AI uses for fitness metrics
-        long? afterTimestamp = null;
-        if (user.LastSyncAt > DateTime.MinValue)
-        {
-            afterTimestamp = new DateTimeOffset(user.LastSyncAt).ToUnixTimeSeconds();
-        }
-        else
-        {
-            afterTimestamp = new DateTimeOffset(DateTime.UtcNow.AddDays(-90)).ToUnixTimeSeconds();
-        }
-
-        var existingIds = await db.Activities
-            .Where(a => a.UserId == user.Id)
-            .Select(a => a.StravaActivityId)
-            .ToHashSetAsync();
-
-        int page = 1;
-        bool hasMore = true;
-        int totalAdded = 0;
-
-        while (hasMore)
-        {
-            // Check rate limit budget before each page
-            if (_rateLimit.Remaining15Min <= 2)
-            {
-                _logger.LogWarning("Stopping sync — approaching rate limit ({Remaining} remaining). Next reset: {Reset}",
-                    _rateLimit.Remaining15Min, _rateLimit.NextResetLocal);
-                break;
+                user = new AppUser { StravaAthleteId = athlete.Id };
+                db.Users.Add(user);
             }
+            ApplyGrant(user, grant);
+            // Only the active login needs a display name. No persistent profile copy.
+            user.FirstName = user.LastName = "";
+            user.ProfileImageUrl = null;
+            await db.SaveChangesAsync(ct);
+            return logins.Start(user.Id, athlete.Id, $"{athlete.FirstName} {athlete.LastName}".Trim());
+        }
+        finally { mutex.Release(); }
+    }
 
-            var activities = await FetchActivitiesAsync(user, page, 200, afterTimestamp);
-            if (activities.Count == 0)
+    public async Task<IReadOnlyList<StravaActivitySummary>> ReadActivitiesAsync(StravaLogins.Login login, int page, CancellationToken ct)
+    {
+        if (page < 1) throw new ArgumentOutOfRangeException(nameof(page));
+        EnsureActive(login);
+        gate.CheckReadBudget();
+        var mutex = gate.ForAthlete(login.AthleteId);
+        await mutex.WaitAsync(ct);
+        try
+        {
+            gate.CheckReadBudget();
+            await using var db = await factory.CreateDbContextAsync(ct);
+            var user = await FindAccountAsync(db, login, ct);
+            await RefreshAsync(db, user, force: false, ct);
+            for (int attempt = 0; ; attempt++)
             {
-                hasMore = false;
-                continue;
-            }
-
-            foreach (var activity in activities)
-            {
-                if (!existingIds.Contains(activity.StravaActivityId))
+                EnsureActive(login);
+                using var request = new HttpRequestMessage(HttpMethod.Get, $"{Host}/api/v3/athlete/activities?page={page}&per_page={PageSize}");
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Unwrap(user.AccessToken));
+                using var response = await SendAsync(request, read: true, ct);
+                if (response.StatusCode == HttpStatusCode.Unauthorized && attempt == 0)
                 {
-                    db.Activities.Add(activity);
-                    totalAdded++;
+                    gate.CheckReadBudget();
+                    await RefreshAsync(db, user, force: true, ct);
+                    continue;
+                }
+                RequireSuccess(response);
+                var rows = await ReadAsync<JsonElement[]>(response, ct);
+                if (rows.Length > PageSize) throw new StravaException(StravaFailure.Unavailable);
+                var result = new List<StravaActivitySummary>(rows.Length);
+                foreach (var row in rows)
+                {
+                    if (row.ValueKind != JsonValueKind.Object || !row.TryGetProperty("athlete", out var athlete) ||
+                        athlete.ValueKind != JsonValueKind.Object || !athlete.TryGetProperty("id", out var id) ||
+                        id.ValueKind != JsonValueKind.Number || !id.TryGetInt64(out long owner) || owner != login.AthleteId)
+                        throw new StravaException(StravaFailure.Unavailable);
+                    try
+                    {
+                        var activity = row.Deserialize<StravaActivitySummary>();
+                        if (activity is not { Id: > 0, Seconds: >= 0, Meters: >= 0 } || activity.Start == default)
+                            throw new StravaException(StravaFailure.Unavailable);
+                        result.Add(activity);
+                    }
+                    catch (JsonException) { throw new StravaException(StravaFailure.Unavailable); }
+                }
+                EnsureActive(login);
+                return result;
+            }
+        }
+        finally { mutex.Release(); }
+    }
+
+    public async Task RevokeAndDeleteAsync(StravaLogins.Login login, CancellationToken ct)
+    {
+        var mutex = gate.ForAthlete(login.AthleteId);
+        await mutex.WaitAsync(ct);
+        try
+        {
+            await using var db = await factory.CreateDbContextAsync(ct);
+            var user = await FindAccountAsync(db, login, ct);
+            // Legacy databases did not enforce agreement between plan and goal
+            // ownership. Never let a foreign-key cascade cross those boundaries.
+            if (await db.TrainingPlans.IgnoreQueryFilters().AnyAsync(p => p.UserId != p.Goal.UserId &&
+                (p.UserId == user.Id || p.Goal.UserId == user.Id), ct))
+                throw new StravaException(StravaFailure.OwnershipConflict);
+            try
+            {
+                await RefreshAsync(db, user, force: false, ct);
+                for (int attempt = 0; ; attempt++)
+                {
+                    using var request = new HttpRequestMessage(HttpMethod.Post, $"{Host}/oauth/deauthorize")
+                    {
+                        Content = new FormUrlEncodedContent(new Dictionary<string, string> { ["access_token"] = Unwrap(user.AccessToken) })
+                    };
+                    using var response = await SendAsync(request, read: false, ct);
+                    if (response.StatusCode == HttpStatusCode.Unauthorized && attempt == 0)
+                    {
+                        await RefreshAsync(db, user, force: true, ct);
+                        continue;
+                    }
+                    RequireSuccess(response);
+                    break;
                 }
             }
-
-            page++;
-            if (activities.Count < 200) hasMore = false;
+            catch (StravaException e) when (e.Failure == StravaFailure.Reconnect && user.RefreshToken.Length == 0)
+            {
+                // Strava confirmed that the refresh grant was already revoked.
+            }
+            // The POST was explicitly confirmed. Finish locally even if the browser
+            // disconnected while Strava was acknowledging revocation.
+            await db.Users.Where(u => u.Id == login.UserId && u.StravaAthleteId == login.AthleteId).ExecuteDeleteAsync();
+            logins.EndAthlete(login.AthleteId);
         }
-
-        user.LastSyncAt = DateTime.UtcNow;
-        db.Users.Update(user);
-        await db.SaveChangesAsync();
-
-        _logger.LogInformation("Sync complete: {Added} new activities added for user {UserId}. Rate: {Used15}/{Limit15} (15min)",
-            totalAdded, user.Id, _rateLimit.ReadUsage15Min, _rateLimit.ReadLimit15Min);
+        finally { mutex.Release(); }
     }
+
+    private static void EnsureActive(StravaLogins.Login login)
+    {
+        if (!login.Active) throw new StravaException(StravaFailure.Reconnect);
+    }
+
+    private static async Task<AppUser> FindAccountAsync(AppDbContext db, StravaLogins.Login login, CancellationToken ct)
+    {
+        EnsureActive(login);
+        return await db.Users.SingleOrDefaultAsync(u => u.Id == login.UserId && u.StravaAthleteId == login.AthleteId, ct)
+            ?? throw new StravaException(StravaFailure.Reconnect);
+    }
+
+    private async Task RefreshAsync(AppDbContext db, AppUser user, bool force, CancellationToken ct)
+    {
+        if (string.IsNullOrEmpty(user.RefreshToken)) throw new StravaException(StravaFailure.Reconnect);
+        if (!force && user.TokenExpiresAt > DateTime.UtcNow.AddMinutes(5) && user.AccessToken.Length > 0) return;
+        // Once sent, the provider may rotate this grant. Finish reading and saving
+        // it even if the viewer navigates away; the HTTP timeout still applies.
+        ct.ThrowIfCancellationRequested();
+        using var response = await PostTokenAsync("refresh_token", "refresh_token", Unwrap(user.RefreshToken), CancellationToken.None);
+        if (!response.IsSuccessStatusCode)
+        {
+            if ((response.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.Unauthorized) &&
+                await IsInvalidRefreshGrantAsync(response, CancellationToken.None))
+            {
+                user.AccessToken = user.RefreshToken = user.FirstName = user.LastName = "";
+                user.ProfileImageUrl = null;
+                user.TokenExpiresAt = DateTime.UnixEpoch;
+                await db.SaveChangesAsync(CancellationToken.None);
+                logins.EndAthlete(user.StravaAthleteId);
+                throw new StravaException(StravaFailure.Reconnect);
+            }
+            RequireSuccess(response);
+        }
+        ApplyGrant(user, await ReadAsync<Grant>(response, CancellationToken.None));
+        await db.SaveChangesAsync(CancellationToken.None);
+    }
+
+    private static async Task<bool> IsInvalidRefreshGrantAsync(HttpResponseMessage response, CancellationToken ct)
+    {
+        var error = await ReadAsync<JsonElement>(response, ct);
+        if (error.ValueKind != JsonValueKind.Object) return false;
+        if (error.TryGetProperty("error", out var code) && code.ToString() == "invalid_grant") return true;
+        return error.TryGetProperty("errors", out var errors) && errors.ValueKind == JsonValueKind.Array &&
+            errors.EnumerateArray().Any(e => e.ValueKind == JsonValueKind.Object &&
+                e.TryGetProperty("field", out var field) && field.ToString() == "refresh_token" &&
+                e.TryGetProperty("code", out var reason) && reason.ToString() == "invalid");
+    }
+
+    private void ApplyGrant(AppUser user, Grant grant)
+    {
+        if (string.IsNullOrWhiteSpace(grant.Access) || string.IsNullOrWhiteSpace(grant.Refresh) ||
+            grant.Expires <= DateTimeOffset.UtcNow.ToUnixTimeSeconds() || grant.Expires > 253402300799)
+            throw new StravaException(StravaFailure.Unavailable);
+        user.AccessToken = ProtectedPrefix + tokens.Protect(grant.Access);
+        user.RefreshToken = ProtectedPrefix + tokens.Protect(grant.Refresh);
+        user.TokenExpiresAt = DateTimeOffset.FromUnixTimeSeconds(grant.Expires).UtcDateTime;
+    }
+
+    private string Unwrap(string token)
+    {
+        // Existing installations stored plaintext grants. Reconnect or refresh
+        // rewrites them without requiring an export or logging their contents.
+        if (!token.StartsWith(ProtectedPrefix, StringComparison.Ordinal)) return token;
+        try { return tokens.Unprotect(token[ProtectedPrefix.Length..]); }
+        catch (CryptographicException) { throw new StravaException(StravaFailure.Reconnect); }
+    }
+
+    private async Task<HttpResponseMessage> PostTokenAsync(string grant, string key, string value, CancellationToken ct)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"{Host}/oauth/token")
+        {
+            Content = new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["client_id"] = settings.ClientId, ["client_secret"] = settings.ClientSecret,
+                ["grant_type"] = grant, [key] = value
+            })
+        };
+        return await SendAsync(request, read: false, ct);
+    }
+
+    private async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, bool read, CancellationToken ct)
+    {
+        if (!read) gate.CheckOAuthBudget();
+        try
+        {
+            var response = await http.SendAsync(request, ct);
+            try { gate.Observe(response, read); }
+            catch { response.Dispose(); throw; }
+            return response;
+        }
+        catch (HttpRequestException) { throw new StravaException(StravaFailure.Unavailable); }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { throw new StravaException(StravaFailure.Unavailable); }
+    }
+
+    private static async Task<T> ReadAsync<T>(HttpResponseMessage response, CancellationToken ct)
+    {
+        try { return await response.Content.ReadFromJsonAsync<T>(ct) ?? throw new StravaException(StravaFailure.Unavailable); }
+        catch (JsonException) { throw new StravaException(StravaFailure.Unavailable); }
+    }
+
+    private static void RequireSuccess(HttpResponseMessage response)
+    {
+        if (!response.IsSuccessStatusCode)
+            throw new StravaException(response.StatusCode switch
+            {
+                HttpStatusCode.Unauthorized => StravaFailure.Reconnect,
+                HttpStatusCode.Forbidden => StravaFailure.Permission,
+                _ => StravaFailure.Unavailable
+            });
+    }
+
+    private sealed record Grant([property: JsonPropertyName("access_token")] string? Access,
+        [property: JsonPropertyName("refresh_token")] string? Refresh,
+        [property: JsonPropertyName("expires_at")] long Expires, Athlete? Athlete);
+    private sealed record Athlete(long Id, string? FirstName, string? LastName);
 }

@@ -1,4 +1,6 @@
-﻿<Router AppAssembly="@typeof(App).Assembly">
+@inject LocalizationService L
+
+<Router AppAssembly="@typeof(App).Assembly">
     <Found Context="routeData">
         <RouteView RouteData="@routeData" DefaultLayout="@typeof(MainLayout)" />
         <FocusOnNavigate RouteData="@routeData" Selector="h1" />
@@ -10,3 +12,8 @@
         </LayoutView>
     </NotFound>
 </Router>
+
+@code {
+    [Parameter] public string Language { get; set; } = "en";
+    protected override void OnParametersSet() => L.CurrentLanguage = Language == "hu" ? "hu" : "en";
+}

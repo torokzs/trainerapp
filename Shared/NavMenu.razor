@@ -1,83 +1,39 @@
-﻿<div class="top-row ps-3 navbar navbar-dark">
+@inject LocalizationService L
+
+<div class="top-row ps-3 navbar navbar-dark">
     <div class="container-fluid">
-        <a class="navbar-brand" href="">🏃 TrainerApp</a>
-        <button title="Navigation menu" class="navbar-toggler" @onclick="ToggleNavMenu">
+        <a class="navbar-brand" href="">TrainerApp</a>
+        <button type="button" aria-label="@(Hu ? "Navigáció" : "Navigation")" class="navbar-toggler" aria-expanded="@(!collapsed)" aria-controls="app-navigation" @onclick="() => collapsed = !collapsed">
             <span class="navbar-toggler-icon"></span>
         </button>
     </div>
 </div>
-
-<div class="@NavMenuCssClass nav-scrollable" @onclick="ToggleNavMenu">
-    <nav class="flex-column">
+<div id="app-navigation" class="@(collapsed ? "collapse" : "") nav-scrollable">
+    <nav class="flex-column" aria-label="@(Hu ? "Főmenü" : "Main menu")" @onclick="() => collapsed = true">
         <div class="nav-item px-3">
             <NavLink class="nav-link" href="" Match="NavLinkMatch.All">
-                <span class="oi oi-home" aria-hidden="true"></span> @L["Dashboard"]
+                <span class="oi oi-home" aria-hidden="true"></span> @(Hu ? "Ma" : "Today")
             </NavLink>
         </div>
-        <div class="nav-item px-3">
-            @if (IsLoggedIn)
-            {
-                <NavLink class="nav-link" href="activities">
-                    <span class="oi oi-list-rich" aria-hidden="true"></span> @L["Activities"]
-                </NavLink>
-            }
-            else
-            {
-                <span class="nav-link text-muted opacity-50" style="cursor:default;">
-                    <span class="oi oi-list-rich" aria-hidden="true"></span> @L["Activities"]
-                </span>
-            }
-        </div>
-        <div class="nav-item px-3">
-            @if (HasActivities)
-            {
-                <NavLink class="nav-link" href="goals">
-                    <span class="oi oi-target" aria-hidden="true"></span> @L["Goals"]
-                </NavLink>
-            }
-            else
-            {
-                <span class="nav-link text-muted opacity-50" style="cursor:default;">
-                    <span class="oi oi-target" aria-hidden="true"></span> @L["Goals"]
-                </span>
-            }
-        </div>
-        <div class="nav-item px-3">
-            @if (IsGenerating)
-            {
-                <span class="nav-link text-warning opacity-75" style="cursor:default;">
-                    <span class="spinner-border spinner-border-sm me-1" role="status"></span> @L["TrainingPlan"]
-                </span>
-            }
-            else if (IsLoggedIn)
-            {
-                <NavLink class="nav-link" href="plan">
-                    <span class="oi oi-calendar" aria-hidden="true"></span> @L["TrainingPlan"]
-                </NavLink>
-            }
-            else
-            {
-                <span class="nav-link text-muted opacity-50" style="cursor:default;">
-                    <span class="oi oi-calendar" aria-hidden="true"></span> @L["TrainingPlan"]
-                </span>
-            }
-        </div>
+        @if (IsLoggedIn)
+        {
+            <div class="nav-item px-3">
+                <NavLink class="nav-link" href="goals"><span class="oi oi-target" aria-hidden="true"></span> @L["Goals"]</NavLink>
+            </div>
+            <div class="nav-item px-3">
+                <NavLink class="nav-link" href="plan"><span class="oi oi-calendar" aria-hidden="true"></span> @(Hu ? "Naptár" : "Calendar")</NavLink>
+                @if (IsGenerating) { <span role="status" class="text-light">@(Hu ? "Terv készül…" : "Preparing plan…")</span> }
+            </div>
+            <div class="nav-item px-3">
+                <NavLink class="nav-link" href="activities"><span class="oi oi-list-rich" aria-hidden="true"></span> @L["Activities"]</NavLink>
+            </div>
+        }
     </nav>
 </div>
 
 @code {
     [Parameter] public bool IsLoggedIn { get; set; }
-    [Parameter] public string? UserName { get; set; }
-    [Parameter] public LocalizationService L { get; set; } = null!;
-    [Parameter] public bool HasActivities { get; set; }
-    [Parameter] public bool HasPlans { get; set; }
     [Parameter] public bool IsGenerating { get; set; }
-
-    private bool collapseNavMenu = true;
-    private string? NavMenuCssClass => collapseNavMenu ? "collapse" : null;
-
-    private void ToggleNavMenu()
-    {
-        collapseNavMenu = !collapseNavMenu;
-    }
+    private bool collapsed = true;
+    private bool Hu => L.CurrentLanguage == "hu";
 }

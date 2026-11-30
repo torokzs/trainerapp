@@ -1,86 +1,95 @@
-﻿@inherits LayoutComponentBase
+@inherits LayoutComponentBase
+@implements IDisposable
 @inject UserSessionService Session
 @inject LocalizationService L
-@inject IDbContextFactory<AppDbContext> DbFactory
-@inject IHttpContextAccessor HttpContextAccessor
-
-@inject NavigationManager NavigationManager
+@inject AuthenticationStateProvider Authentication
+@inject StravaLogins Logins
+@inject NavigationManager Navigation
 
 <PageTitle>TrainerApp</PageTitle>
 
-<div class="page">
-    <div class="sidebar">
-        <NavMenu IsLoggedIn="@Session.IsLoggedIn" UserName="@Session.UserName" L="@L"
-                 HasActivities="@hasActivities" HasPlans="@hasPlans" IsGenerating="@Session.IsGeneratingPlan" />
-    </div>
-
-    <main>
-        <div class="top-row px-4 d-flex justify-content-end align-items-center">
-            <span class="me-2">
-                <a href="javascript:void(0)" @onclick='() => SwitchLanguage("en")' class="text-decoration-none @(L.CurrentLanguage == "en" ? "border border-2 border-primary rounded" : "")" title="English" style="padding:2px;">
-                    <img src="https://flagcdn.com/w40/gb.png" alt="EN" style="width:24px;height:16px;" />
-                </a>
-                <a href="javascript:void(0)" @onclick='() => SwitchLanguage("hu")' class="text-decoration-none @(L.CurrentLanguage == "hu" ? "border border-2 border-primary rounded" : "")" title="Magyar" style="padding:2px;">
-                    <img src="https://flagcdn.com/w40/hu.png" alt="HU" style="width:24px;height:16px;" />
-                </a>
-            </span>
-            @if (Session.IsLoggedIn)
-            {
-                <span class="me-3">
-                    @if (!string.IsNullOrEmpty(Session.ProfileImageUrl))
-                    {
-                        <img src="@Session.ProfileImageUrl" alt="Profile" class="rounded-circle me-1" style="width:28px;height:28px;" />
-                    }
-                    @Session.UserName
-                </span>
-                <a href="/strava/logout" class="btn btn-outline-light btn-sm">@L["Logout"]</a>
-                <a href="/strava/switch" class="btn btn-outline-warning btn-sm ms-1" title="Switch to a different Strava account">🔄 @L["Switch"]</a>
-            }
-            else
-            {
-                <a href="/strava/login" class="btn btn-warning btn-sm fw-bold">
-                    @L["ConnectStrava"]
-                </a>
-            }
+@if (!ready)
+{
+    <p class="p-3" role="status">@L["LoadingData"]</p>
+}
+else
+{
+    <div class="page">
+        <div class="sidebar">
+            <NavMenu IsLoggedIn="@Session.IsLoggedIn" IsGenerating="@Session.IsGeneratingPlan" />
         </div>
-
-        <article class="content px-4">
-            @Body
-        </article>
-    </main>
-</div>
+        <main>
+            <div class="top-row auth px-3">
+                <nav aria-label="@(Hu ? "Nyelv" : "Language")" class="d-flex gap-2">
+                    <a href="@LanguageLink("en")" target="_top" lang="en" aria-current="@(Hu ? null : "true")">EN</a>
+                    <a href="@LanguageLink("hu")" target="_top" lang="hu" aria-current="@(Hu ? "true" : null)">HU</a>
+                </nav>
+                @if (Session.IsLoggedIn)
+                {
+                    <a href="/account" target="_top" class="account-link">@(Hu ? "Fiók" : "Account")@(!string.IsNullOrEmpty(Session.UserName) ? $" · {Session.UserName}" : "")</a>
+                }
+                else
+                {
+                    <StravaConnect />
+                }
+            </div>
+            <article class="content px-4" @key="Session.CurrentUserId">
+                @if (sessionEnded && !Session.IsLoggedIn)
+                {
+                    <p class="alert alert-info" role="status">@(Hu ? "A munkameneted véget ért. A folytatáshoz kapcsolódj újra a Stravához." : "Your session ended. Reconnect with Strava to continue.")</p>
+                }
+                @Body
+            </article>
+        </main>
+    </div>
+}
 
 @code {
-    private bool hasActivities;
-    private bool hasPlans;
+    private bool ready, disposed, sessionEnded;
+    private int revision;
+    private CancellationTokenRegistration loginEnded;
+    private bool Hu => L.CurrentLanguage == "hu";
 
-    protected override async Task OnInitializedAsync()
+    protected override Task OnInitializedAsync()
     {
-        var httpContext = HttpContextAccessor?.HttpContext;
-        if (httpContext != null)
-        {
-            if (httpContext.Request.Cookies.TryGetValue("Lang", out var lang))
-                L.CurrentLanguage = lang;
-
-            if (httpContext.Request.Cookies.TryGetValue("UserId", out var userIdStr)
-                && int.TryParse(userIdStr, out var userId))
-            {
-                using var db = await DbFactory.CreateDbContextAsync();
-                var user = await db.Users.FindAsync(userId);
-                if (user != null)
-                {
-                    Session.CurrentUserId = user.Id;
-                    Session.UserName = $"{user.FirstName} {user.LastName}";
-                    Session.ProfileImageUrl = user.ProfileImageUrl;
-                    hasActivities = await db.Activities.AnyAsync(a => a.UserId == user.Id);
-                    hasPlans = await db.TrainingPlans.AnyAsync(p => p.UserId == user.Id);
-                }
-            }
-        }
+        Authentication.AuthenticationStateChanged += OnIdentityChanged;
+        return InitializeAsync(Authentication.GetAuthenticationStateAsync());
     }
 
-    private void SwitchLanguage(string lang)
+    private void OnIdentityChanged(Task<AuthenticationState> state) =>
+        _ = InvokeAsync(async () => { await InitializeAsync(state); if (!disposed) StateHasChanged(); });
+
+    private async Task InitializeAsync(Task<AuthenticationState> state)
     {
-        NavigationManager.NavigateTo($"/set-language/{lang}", forceLoad: true);
+        var current = ++revision;
+        ready = false;
+        var principal = (await state).User;
+        if (disposed || current != revision) return;
+        loginEnded.Dispose();
+        var login = Logins.Resolve(principal);
+        Session.Login = login;
+        if (login != null) sessionEnded = false;
+        if (login != null)
+            loginEnded = login.Ended.Register(() => _ = InvokeAsync(() =>
+            {
+                if (!disposed && ReferenceEquals(Session.Login, login))
+                {
+                    Session.Login = null;
+                    sessionEnded = true;
+                    Session.IsGeneratingPlan = false;
+                    StateHasChanged();
+                }
+            }));
+        ready = true;
+    }
+
+    private string LanguageLink(string language) =>
+        $"/set-language/{language}?returnUrl={Uri.EscapeDataString(new Uri(Navigation.Uri).AbsolutePath)}";
+
+    public void Dispose()
+    {
+        disposed = true;
+        Authentication.AuthenticationStateChanged -= OnIdentityChanged;
+        loginEnded.Dispose();
     }
 }

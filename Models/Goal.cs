@@ -14,6 +14,13 @@ public class Goal
     public bool IsDeleted { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime? UpdatedAt { get; set; }
+    // Athlete-entered history for this sport. Null means unknown, not zero.
+    public int? WeeklyMinutes { get; set; }
+    public int? UsualSessions { get; set; }
+    public int? LongestMinutes { get; set; }
+    public int? BaseWeeks { get; set; }
+    public double? LongestKm { get; set; }
+    public int? RecentResultMinutes { get; set; }
 
     /// <summary>JSON-serialized SchedulePreferences for plan generation.</summary>
     public string? SchedulePreferencesJson { get; set; }

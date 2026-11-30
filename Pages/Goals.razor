@@ -1,658 +1,227 @@
 @page "/goals"
 @inject UserSessionService Session
 @inject IDbContextFactory<AppDbContext> DbFactory
-@inject TrainingPlanGenerator PlanGen
+@inject TrainingPlanGenerator Planner
 @inject NavigationManager Nav
 @inject LocalizationService L
+@inject ILogger<Goals> Log
 
 <PageTitle>@L["TrainingGoals"] — TrainerApp</PageTitle>
-
-<h2>@L["TrainingGoals"]</h2>
-
-@if (!string.IsNullOrEmpty(errorMessage))
-{
-    <div class="alert alert-danger alert-dismissible">@errorMessage <button type="button" class="btn-close" @onclick="() => errorMessage = null"></button></div>
-}
-
-@if (!string.IsNullOrEmpty(successMessage))
-{
-    <div class="alert alert-success alert-dismissible">@successMessage <button type="button" class="btn-close" @onclick="() => successMessage = null"></button></div>
-}
-
+<h1>@T("Race preparation", "Versenyfelkészülés")</h1>
 @if (!Session.IsLoggedIn)
 {
     <p>@L["PleaseConnect"]</p>
 }
 else
 {
-    <div class="row mt-3">
-        <div class="col-md-5">
-            <div class="card">
-                <div class="card-header"><strong>@(editingGoal != null ? L["EditGoalTitle"] : L["NewGoal"])</strong></div>
-                <div class="card-body">
-                    <EditForm Model="goalForm" OnValidSubmit="SaveGoal">
-                        <DataAnnotationsValidator />
-                        <ValidationSummary />
-
-                        <div class="mb-3">
-                            <label class="form-label">@L["GoalName"]</label>
-                            <InputText class="form-control" @bind-Value="goalForm.Name"
-                                       placeholder="@L["GoalNamePlaceholder"]" />
-                        </div>
-
-                        <div class="mb-3">
-                            <label class="form-label">@L["Sport"]</label>
-                            <InputSelect class="form-select" @bind-Value="goalForm.SportType">
-                                <option value="@SportType.Run">@L["Running"]</option>
-                                <option value="@SportType.Ride">@L["Cycling"]</option>
-                            </InputSelect>
-                        </div>
-
-                        <div class="mb-3">
-                            <label class="form-label">@L["TargetDistance"]</label>
-                            <InputNumber class="form-control" @bind-Value="goalForm.TargetDistanceKm" />
-                            <div class="form-text">
-                                @L["Quick"]: 
-                                @if (goalForm.SportType == SportType.Run)
-                                {
-                                    <a href="#" @onclick='() => SetDistance(5)' @onclick:preventDefault>5K</a>
-                                    <span> | </span>
-                                    <a href="#" @onclick='() => SetDistance(10)' @onclick:preventDefault>10K</a>
-                                    <span> | </span>
-                                    <a href="#" @onclick='() => SetDistance(21.1)' @onclick:preventDefault>@L["HalfMarathon"]</a>
-                                    <span> | </span>
-                                    <a href="#" @onclick='() => SetDistance(42.2)' @onclick:preventDefault>@L["Marathon"]</a>
-                                }
-                                else
-                                {
-                                    <a href="#" @onclick='() => SetDistance(50)' @onclick:preventDefault>50K</a>
-                                    <span> | </span>
-                                    <a href="#" @onclick='() => SetDistance(100)' @onclick:preventDefault>100K</a>
-                                    <span> | </span>
-                                    <a href="#" @onclick='() => SetDistance(160)' @onclick:preventDefault>@L["Century"]</a>
-                                }
-                            </div>
-                        </div>
-
-                        <div class="mb-3">
-                            <label class="form-label">@L["TargetTime"]</label>
-                            <div class="row g-2">
-                                <div class="col-auto">
-                                    <div class="input-group">
-                                        <input type="number" class="form-control" style="width:100px"
-                                               value="@goalForm.TargetTotalMinutes"
-                                               @oninput="OnTotalMinutesChanged" />
-                                        <span class="input-group-text">min</span>
-                                    </div>
-                                </div>
-                                <div class="col-auto d-flex align-items-center text-muted">@L["Or"]</div>
-                                <div class="col-auto">
-                                    <div class="input-group">
-                                        <input type="number" class="form-control" style="width:70px"
-                                               value="@goalForm.PaceMinutes"
-                                               @oninput="OnPaceMinutesChanged" />
-                                        <span class="input-group-text">:</span>
-                                        <input type="number" class="form-control" style="width:70px"
-                                               value="@goalForm.PaceSeconds"
-                                               @oninput="OnPaceSecondsChanged" />
-                                        <span class="input-group-text">min/km</span>
-                                    </div>
-                                </div>
-                            </div>
-                            @if (goalForm.TargetTotalMinutes > 0 && goalForm.TargetDistanceKm > 0)
-                            {
-                                var calcPace = goalForm.TargetTotalMinutes * 60.0 / goalForm.TargetDistanceKm;
-                                <div class="form-text">
-                                    = @((int)(calcPace / 60)):@(((int)(calcPace % 60)).ToString("D2")) min/km
-                                    · @TimeSpan.FromMinutes(goalForm.TargetTotalMinutes).ToString(@"h\:mm\:ss") @L["TotalTime"]
-                                </div>
-                            }
-                        </div>
-
-                        <div class="mb-3">
-                            <label class="form-label">@L["ElevationGain"]</label>
-                            <div class="input-group">
-                                <InputNumber class="form-control" @bind-Value="goalForm.ElevationGainMeters" />
-                                <span class="input-group-text">m</span>
-                            </div>
-                            <div class="form-text">@L["ElevationHint"]</div>
-                        </div>
-
-                        <div class="mb-3">
-                            <label class="form-label">@L["EventDate"]</label>
-                            <InputDate class="form-control" @bind-Value="goalForm.EventDate" />
-                        </div>
-
-                        <div class="d-flex gap-2">
-                            <button type="submit" class="btn btn-primary">
-                                @(editingGoal != null ? L["UpdateGoal"] : L["CreateGoal"])
-                            </button>
-                            @if (editingGoal != null)
-                            {
-                                <button type="button" class="btn btn-outline-secondary" @onclick="CancelEdit">@L["Cancel"]</button>
-                            }
-                        </div>
-                    </EditForm>
-                </div>
-            </div>
-        </div>
-
-        <div class="col-md-7">
-            @if (goals.Any())
-            {
-                @foreach (var goal in goals)
-                {
-                    <div class="card mb-3 @(goal.IsActive ? "" : "opacity-50")">
-                        <div class="card-body">
-                            <div class="d-flex justify-content-between align-items-start">
-                                <div>
-                                    <h5>@(goal.SportType == SportType.Run ? "🏃" : "🚴") @goal.Name</h5>
-                                    <p class="mb-1">
-                                        <strong>@L["Distance"]:</strong> @goal.TargetDistanceKm km
-                                        @if (goal.TargetTime.HasValue)
-                                        {
-                                            <span class="ms-3"><strong>@L["Target"]:</strong> @goal.TargetTime.Value.ToString(@"h\:mm\:ss")</span>
-                                            <span class="ms-3"><strong>@L["Pace"]:</strong> @goal.TargetPacePerKm /km</span>
-                                        }
-                                        @if (goal.ElevationGainMeters.HasValue)
-                                        {
-                                            <span class="ms-3"><strong>@L["Elevation"]:</strong> @goal.ElevationGainMeters.Value.ToString("F0") m</span>
-                                        }
-                                    </p>
-                                    <p class="mb-1 text-muted">
-                                        <strong>@L["Event"]:</strong> @goal.EventDate.ToString("MMMM dd, yyyy")
-                                        — @((goal.EventDate - DateTime.UtcNow).Days) @L["DaysAway"]
-                                    </p>
-                                    @if (goal.TrainingPlan != null)
-                                    {
-                                        <span class="badge bg-success">@L["PlanGenerated"] — @goal.TrainingPlan.MethodologyDisplay (@goal.TrainingPlan.TotalWeeks @L["weeks"])</span>
-                                    }
-                                </div>
-                                <div class="btn-group-vertical btn-group-sm">
-                                    <button class="btn btn-outline-primary" @onclick="() => EditGoal(goal)">@L["Edit"]</button>
-                                    <button class="btn btn-outline-danger" @onclick="() => goalToDelete = goal">@L["Delete"]</button>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                }
-
-                @if (showMethodologySection)
-                {
-                    <div class="card mb-3">
-                        <div class="card-body">
-                            <!-- Schedule Preferences -->
-                            <div class="card bg-light mb-3">
-                                <div class="card-body">
-                                    <h6>@L["SchedulePreferences"]</h6>
-
-                                    <div class="mb-2">
-                                        <label class="form-label small fw-bold">@L["AvailableTrainingDays"]</label>
-                                        <div class="d-flex gap-2 flex-wrap">
-                                            @for (int i = 0; i < 7; i++)
-                                            {
-                                                var idx = i;
-                                                <div class="form-check form-check-inline">
-                                                    <input class="form-check-input" type="checkbox" id="day-@idx"
-                                                           checked="@schedulePrefs.AvailableDays[idx]"
-                                                           @onchange="(e) => ToggleDay(idx, (bool)(e.Value ?? false))" />
-                                                    <label class="form-check-label small" for="day-@idx">
-                                                        @SchedulePreferences.DayNames[idx]
-                                                    </label>
-                                                </div>
-                                            }
-                                        </div>
-                                    </div>
-
-                                    <div class="row g-3 mb-2">
-                                        <div class="col-md-4">
-                                            <label class="form-label small fw-bold">@L["PreferredLongRunDay"]</label>
-                                            <select class="form-select form-select-sm" @bind="schedulePrefs.PreferredLongRunDay">
-                                                @for (int i = 0; i < 7; i++)
-                                                {
-                                                    <option value="@i">@SchedulePreferences.DayNames[i]</option>
-                                                }
-                                            </select>
-                                        </div>
-                                        <div class="col-md-4">
-                                            <label class="form-label small fw-bold">@L["MaxSessionsPerWeek"]</label>
-                                            <select class="form-select form-select-sm" @bind="schedulePrefs.MaxSessionsPerWeek">
-                                                @for (int s = 3; s <= 7; s++)
-                                                {
-                                                    <option value="@s">@s @L["sessions"]</option>
-                                                }
-                                            </select>
-                                        </div>
-                                    </div>
-
-                                    <div class="row g-3">
-                                        <div class="col-md-4">
-                                            <label class="form-label small fw-bold">@L["ClubTrainingDay"]</label>
-                                            <select class="form-select form-select-sm" value="@(schedulePrefs.ClubTrainingDay?.ToString() ?? "")"
-                                                    @onchange="OnClubDayChanged">
-                                                <option value="">@L["None"]</option>
-                                                @for (int i = 0; i < 7; i++)
-                                                {
-                                                    <option value="@i">@SchedulePreferences.DayNames[i]</option>
-                                                }
-                                            </select>
-                                        </div>
-                                        @if (schedulePrefs.ClubTrainingDay.HasValue)
-                                        {
-                                            <div class="col-md-4">
-                                                <label class="form-label small fw-bold">@L["ClubWorkoutType"]</label>
-                                                <select class="form-select form-select-sm" @bind="clubWorkoutType">
-                                                    <option value="@WorkoutType.Intervals">🔴 @L["Intervals"]</option>
-                                                    <option value="@WorkoutType.Tempo">🟡 @L["Tempo"]</option>
-                                                    <option value="@WorkoutType.Easy">🟢 @L["EasyRun"]</option>
-                                                    <option value="@WorkoutType.Long">🔵 @L["LongRun"]</option>
-                                                </select>
-                                            </div>
-                                        }
-                                    </div>
-                                </div>
-                            </div>
-
-                            <h6>@L["ChooseMethodology"]</h6>
-
-                            @if (isLoadingRecommendation)
-                            {
-                                <div class="alert alert-info py-2">
-                                    <span class="spinner-border spinner-border-sm me-2"></span>
-                                    @L["AnalyzingActivities"]
-                                </div>
-                            }
-                            else if (recommendation != null)
-                            {
-                                <div class="alert alert-success py-2 mb-2">
-                                    <strong>@L["AiRecommendation"]</strong> @TrainingMethodologyInfo.GetDisplayName(recommendation.Methodology)
-                                    <br /><small class="text-muted">@recommendation.Rationale</small>
-                                </div>
-                            }
-
-                            <div class="row g-2">
-                                @foreach (var methodology in Enum.GetValues<TrainingMethodology>())
-                                {
-                                    var isSelected = selectedMethodology == methodology;
-                                    var isRecommended = recommendation?.Methodology == methodology;
-                                    <div class="col-12">
-                                        <div class="card @(isSelected ? "border-primary bg-primary bg-opacity-10" : isRecommended ? "border-success" : "border-light")"
-                                             @onclick="() => selectedMethodology = methodology" style="cursor:pointer;">
-                                            <div class="card-body py-2 px-3">
-                                                <div class="d-flex align-items-start">
-                                                    <input type="radio" class="form-check-input me-2 mt-1"
-                                                           checked="@isSelected" @onchange="() => selectedMethodology = methodology" />
-                                                    <div class="flex-grow-1">
-                                                        <div class="d-flex align-items-center">
-                                                            <strong>@L[MethodKey(methodology, "Name")]</strong>
-                                                            @if (isRecommended)
-                                                            {
-                                                                <span class="badge bg-success ms-2">@L["Recommended"]</span>
-                                                            }
-                                                        </div>
-                                                        <p class="mb-0 small">@L[MethodKey(methodology, "Desc")]</p>
-                                                        <p class="mb-0 small text-muted"><em>@L["BestFor"]: @L[MethodKey(methodology, "BestFor")]</em></p>
-                                                        <p class="mb-0 small text-muted">🏃🚴 @L[MethodKey(methodology, "SportNotes")]</p>
-                                                        <p class="mb-0 small">
-                                                            📚 @TrainingMethodologyInfo.GetResearchCitation(methodology)
-                                                            <a href="@TrainingMethodologyInfo.GetResearchUrl(methodology)" target="_blank" class="ms-1">@L["ReadStudy"]</a>
-                                                        </p>
-                                                    </div>
-                                                </div>
-                                            </div>
-                                        </div>
-                                    </div>
-                                }
-                            </div>
-                            <div class="mt-3 d-flex gap-2">
-                                <button class="btn btn-success" @onclick="GenerateCombinedPlan" disabled="@isGenerating">
-                                    @(isGenerating ? L["GeneratingAI"] : L["GenerateCombinedPlan"])
-                                </button>
-                                <button class="btn btn-outline-secondary" @onclick="CancelMethodologySelection" disabled="@isGenerating">@L["Cancel"]</button>
-                            </div>
-                            @if (isGenerating)
-                            {
-                                <div class="mt-3 text-center py-3">
-                                    <div class="spinner-border text-primary mb-2" style="width: 2.5rem; height: 2.5rem;" role="status"></div>
-                                    <p class="text-muted mb-1">@L["GeneratingHint"]</p>
-                                    <div class="progress" style="height: 5px;">
-                                        <div class="progress-bar progress-bar-striped progress-bar-animated bg-primary" style="width: 100%"></div>
-                                    </div>
-                                </div>
-                            }
-                        </div>
-                    </div>
-                }
-                else if (!isGenerating)
-                {
-                    <div class="text-center mt-2 mb-3">
-                        <button class="btn btn-success" @onclick="ShowMethodologySelection"
-                                disabled="@(!goals.Any(g => g.IsActive))">
-                            @L["GenerateCombinedPlan"]
-                        </button>
-                    </div>
-                }
-            }
-            else
-            {
-                <div class="alert alert-info">@L["NoGoalsYet"]</div>
-            }
-        </div>
-    </div>
-
-    @if (goalToDelete != null)
+    <p>@T("Start with the training you already do, then choose the event you want to prepare for.", "Indulj ki abból, amit most rendszeresen edzel, majd válaszd ki, melyik eseményre készülsz.")</p>
+    @if (error != null) { <p class="alert alert-danger" role="alert">@error</p> }
+    @if (notice != null) { <p class="alert alert-success" role="status">@notice</p> }
+    @if (form != null)
     {
-        <div class="modal show d-block" style="background:rgba(0,0,0,0.5);">
-            <div class="modal-dialog">
-                <div class="modal-content">
-                    <div class="modal-header"><h5>@L["DeleteConfirm"]</h5></div>
-                    <div class="modal-body">@L["DeleteConfirmMsg"] <strong>@goalToDelete.Name</strong>?</div>
-                    <div class="modal-footer">
-                        <button class="btn btn-danger" @onclick="ConfirmDelete">@L["Delete"]</button>
-                        <button class="btn btn-secondary" @onclick="() => goalToDelete = null">@L["Cancel"]</button>
-                    </div>
+        <EditForm Model="@form" OnSubmit="Save" class="race-form">
+            <fieldset disabled="@busy">
+                <legend>@(form.Id == 0 ? L["NewGoal"] : L["EditGoalTitle"])</legend>
+                <label>@L["GoalName"] <InputText class="form-control" @bind-Value="form.Name" maxlength="100" required /></label>
+                <label>@L["Sport"]
+                    <InputSelect class="form-select" @bind-Value="form.SportType">
+                        <option value="@SportType.Run">@L["Running"]</option><option value="@SportType.Ride">@L["Cycling"]</option>
+                    </InputSelect>
+                </label>
+                <label>@L["TargetDistance"] <InputNumber class="form-control" @bind-Value="form.TargetDistanceKm" min="0.5" max="500" step="any" required /></label>
+                <div class="d-flex flex-wrap gap-2">
+                    @foreach (var distance in (form.SportType==SportType.Run ? new[] {5d,10,21.0975,42.195} : new[] {50d,100,160}))
+                    {
+                        <button type="button" class="btn btn-outline-secondary" @onclick="() => form.TargetDistanceKm=distance">@(distance==42.195 ? L["Marathon"] : distance==21.0975 ? L["HalfMarathon"] : $"{distance} km")</button>
+                    }
                 </div>
-            </div>
-        </div>
+                <label>@L["EventDate"] <InputDate class="form-control" @bind-Value="form.EventDate" min="@DateTime.Today.AddDays(1).ToString("yyyy-MM-dd")" required /></label>
+                <label>@T("Race objective", "Versenycél")
+                    <select class="form-select" @bind="objective"><option value="finish">@T("Finish the event","A táv teljesítése")</option><option value="time">@T("Target a finish time","Adott idő elérése")</option></select>
+                </label>
+                @if (objective=="time")
+                {
+                    <label>@T("Target finish time (minutes)", "Megcélzott célidő (perc)") <InputNumber class="form-control" @bind-Value="timeMinutes" min="1" max="6000" required /></label>
+                    @if (form.SportType==SportType.Run)
+                    {
+                        <label>@T("Or enter goal pace (min:sec/km)", "Vagy add meg a céltempót (perc:mp/km)")
+                            <input class="form-control" placeholder="5:30" @onchange="SetPace" />
+                        </label>
+                    }
+                    else if(timeMinutes>0)
+                    {
+                        <p>@T("Target average speed","Célzott átlagsebesség"): @((form.TargetDistanceKm*60/timeMinutes.Value).ToString("F1")) km/h</p>
+                    }
+                    <label>@T("Recent result at this distance (minutes, optional)", "Friss eredmény ezen a távon (perc, nem kötelező)") <InputNumber class="form-control" @bind-Value="form.RecentResultMinutes" min="1" max="6000" /></label>
+                }
+                <label>@T("Event elevation gain (m, optional)", "Verseny szintemelkedése (m, nem kötelező)") <InputNumber class="form-control" @bind-Value="form.ElevationGainMeters" min="0" max="10000" /></label>
+            </fieldset>
+            <fieldset disabled="@busy">
+                <legend>@T("Your usual training week", "A megszokott edzésheted")</legend>
+                <p>@T("Describe recent training in this sport from your own experience. These fields do not read Strava. If you don't know, leave them blank.", "A saját tapasztalatod alapján írd le, mennyit edzel ebben a sportágban. Ezek a mezők nem olvasnak a Stravából. Amit nem tudsz, hagyd üresen.")</p>
+                <label>@T("Weeks training regularly","Hány hete edzel rendszeresen?") <InputNumber class="form-control" @bind-Value="form.BaseWeeks" min="0" max="5200" /></label>
+                <label>@T("Usual sessions per week","Szokásos heti edzésszám") <InputNumber class="form-control" @bind-Value="form.UsualSessions" min="0" max="14" /></label>
+                <label>@T("Usual minutes per week","Szokásos heti összidő (perc)") <InputNumber class="form-control" @bind-Value="form.WeeklyMinutes" min="0" max="3600" /></label>
+                <label>@T("Longest recent session (minutes)","Leghosszabb közelmúltbeli edzés (perc)") <InputNumber class="form-control" @bind-Value="form.LongestMinutes" min="0" max="1440" /></label>
+                <label>@T("Distance of that session (km, optional)","Ugyanennek az edzésnek a távja (km, nem kötelező)") <InputNumber class="form-control" @bind-Value="form.LongestKm" min="0.1" max="1000" step="any" /></label>
+            </fieldset>
+            <button type="submit" class="btn btn-primary" disabled="@busy">@T("Save event","Esemény mentése")</button>
+            @if (goals.Count>0) { <button type="button" class="btn btn-outline-secondary" @onclick="CloseForm">@L["Cancel"]</button> }
+        </EditForm>
+    }
+    else { <button class="btn btn-outline-primary" @onclick="NewGoal">@L["NewGoal"]</button> }
+
+    @if (goals.Count>0 && form==null)
+    {
+        <section class="race-form">
+            <h2>@T("Events in this calendar", "Események ebben a naptárban")</h2>
+            <p>@T("Select events to plan together. Unselected events keep their completed workouts, not future sessions.", "Jelöld be az együtt tervezendő célokat. A kihagyott események teljesített edzései megmaradnak, a jövőbeliek nem.")</p>
+            @foreach (var g in goals)
+            {
+                <div class="border-bottom py-2 d-flex flex-wrap align-items-center gap-2">
+                    <label class="flex-grow-1"><input type="checkbox" checked="@selected.Contains(g.Id)" @onchange="() => Select(g.Id)" /> <strong>@g.Name</strong> · @L[g.SportType==SportType.Run?"Running":"Cycling"] · @g.TargetDistanceKm km · @g.EventDate.ToString("yyyy-MM-dd")</label>
+                    <button class="btn btn-outline-secondary" @onclick="() => Edit(g.Id)">@L["Edit"]</button>
+                    <button class="btn btn-outline-danger" @onclick="() => deleteId=g.Id">@L["Delete"]</button>
+                </div>
+                @if (deleteId==g.Id)
+                {
+                    <p role="alert">@T("Delete this event and its workouts?", "Törlöd az eseményt és az edzéseit?") <button class="btn btn-danger" @onclick="() => Delete(g.Id)">@L["Delete"]</button> <button class="btn btn-secondary" @onclick="() => deleteId=null">@L["Cancel"]</button></p>
+                }
+            }
+            <fieldset><legend>@T("Time available from now on","A jövőbeni időkereted")</legend>
+                <label>@T("Maximum total minutes per week, across both sports","Heti összes perc felső határa, a két sportág együtt") <input class="form-control" type="number" min="15" max="3600" @bind="prefs.MaxMinutesPerWeek" /></label>
+                <label>@L["MaxSessionsPerWeek"] <input class="form-control" type="number" min="1" max="7" @bind="prefs.MaxSessionsPerWeek" /></label>
+                <div>@L["AvailableTrainingDays"]</div>
+                <div class="d-flex flex-wrap gap-3">
+                    @for (int i=0;i<7;i++)
+                    {
+                        var index=i;
+                        <label><input type="checkbox" @bind="prefs.AvailableDays[index]" /> @Day(index)</label>
+                    }
+                </div>
+                <label>@T("Long run / ride day","Hosszú futás / tekerés napja") <select class="form-select" @bind="prefs.PreferredLongRunDay">@for(int i=0;i<7;i++){<option value="@i">@Day(i)</option>}</select></label>
+                <label>@L["ClubTrainingDay"] <select class="form-select" @bind="prefs.ClubTrainingDay"><option value="">@L["None"]</option>@for(int i=0;i<7;i++){<option value="@i">@Day(i)</option>}</select></label>
+                @if (prefs.ClubTrainingDay.HasValue)
+                {
+                    <label>@L["ClubWorkoutType"] <select class="form-select" @bind="prefs.ClubTrainingType">
+                        <option value="@WorkoutType.Easy">@T("Easy","Könnyű")</option><option value="@WorkoutType.Tempo">@T("Tempo","Tempó")</option>
+                        <option value="@WorkoutType.Intervals">@L["Intervals"]</option><option value="@WorkoutType.Long">@T("Long","Hosszú")</option>
+                    </select></label>
+                }
+            </fieldset>
+            @foreach (var g in goals.Where(g=>selected.Contains(g.Id)))
+            {
+                var advice=RaceAdvisor.Assess(g,prefs,DateTime.Today,Hu);
+                <section class="py-3 border-top" aria-label="@g.Name">
+                    <h3>@g.Name: @(advice.Method is {} m ? TrainingMethodologyInfo.GetDisplayName(m,Hu) : T("Before we plan","A tervezés előtt"))</h3>
+                    <p>@advice.Reason</p>
+                    @if (advice.Method!=null)
+                    {
+                        <p>@advice.Limitation</p>
+                        <details><summary>@T("Why not a different approach?", "Miért nem más módszer?")</summary>
+                            @foreach(var alt in advice.Alternatives){ <p><strong>@TrainingMethodologyInfo.GetDisplayName(alt.Method,Hu)</strong> — @alt.Tradeoff</p> }
+                            <a href="@advice.Source" target="_blank" rel="noopener">@T("Read the research","A kutatás megnyitása")</a>
+                        </details>
+                    }
+                </section>
+            }
+            @if (NeedsReplace)
+            {
+                <label><input type="checkbox" @bind="replaceLegacy" /> @T("Replace the selected old Strava-derived plan and its workouts. The event is kept.", "Lecserélem a kiválasztott régi, Strava-alapú tervet és edzéseit. Az esemény megmarad.")</label>
+            }
+            @if (Planner.CoachAvailable)
+            {
+                <label><input type="checkbox" @bind="coach" /> @T("Request an optional AI coach note. Send only the entered training numbers, event parameters and method to Foundry; no names or Strava activities.", "Kérek AI-magyarázatot. Csak a megadott edzésszámok, versenyparaméterek és módszer kerülnek a Foundryhoz; név és Strava-aktivitás nem.")</label>
+            }
+            <button class="btn btn-primary" @onclick="Generate" disabled="@(busy || selected.Count==0 || (NeedsReplace && !replaceLegacy) || goals.Where(g=>selected.Contains(g.Id)).Any(g=>RaceAdvisor.Assess(g,prefs,DateTime.Today,Hu).Method==null))">
+                @(busy?T("Preparing…","Tervezés…"):T("Build my calendar","Naptár elkészítése"))
+            </button>
+        </section>
     }
 }
 
 @code {
-    private List<Goal> goals = new();
-    private GoalFormModel goalForm = new();
-    private Goal? editingGoal;
-    private bool isGenerating;
-    private bool isLoadingRecommendation;
-    private bool showMethodologySection;
-    private SchedulePreferences schedulePrefs = new();
-    private WorkoutType clubWorkoutType = WorkoutType.Intervals;
-    private TrainingMethodology selectedMethodology = TrainingMethodology.Polarized;
-    private MethodologyRecommendation? recommendation;
-    private string? errorMessage;
-    private string? successMessage;
-    private Goal? goalToDelete;
-
-    public class GoalFormModel
+    bool Hu => L.CurrentLanguage=="hu";
+    string T(string en,string hu)=>Hu?hu:en;
+    string Day(int i) => (Hu ? new[]{"H","K","Sze","Cs","P","Szo","V"} : SchedulePreferences.DayNames)[i];
+    List<Goal> goals=[];
+    HashSet<int> selected=[];
+    SchedulePreferences prefs=new();
+    Goal? form;
+    string objective="finish";
+    int? timeMinutes, deleteId;
+    string? error, notice;
+    bool busy, coach, replaceLegacy;
+    bool NeedsReplace=>goals.Any(g=>selected.Contains(g.Id) && g.TrainingPlan is {ManualBaseline:false});
+    protected override async Task OnInitializedAsync(){ if(Session.IsLoggedIn) await Load(true); }
+    async Task Load(bool initial=false)
     {
-        [System.ComponentModel.DataAnnotations.Required]
-        [System.ComponentModel.DataAnnotations.StringLength(100, MinimumLength = 2)]
-        public string Name { get; set; } = string.Empty;
-        public SportType SportType { get; set; } = SportType.Run;
-        [System.ComponentModel.DataAnnotations.Range(0.5, 500, ErrorMessage = "Distance must be 0.5–500 km")]
-        public double TargetDistanceKm { get; set; } = 10;
-        [System.ComponentModel.DataAnnotations.Range(0, 6000)]
-        public int TargetTotalMinutes { get; set; } = 50;
-        [System.ComponentModel.DataAnnotations.Range(0, 30)]
-        public int PaceMinutes { get; set; } = 5;
-        [System.ComponentModel.DataAnnotations.Range(0, 59)]
-        public int PaceSeconds { get; set; } = 0;
-        [System.ComponentModel.DataAnnotations.Range(0, 10000)]
-        public double? ElevationGainMeters { get; set; }
-        public DateTime EventDate { get; set; } = DateTime.Today.AddMonths(3);
-    }
-
-    protected override async Task OnInitializedAsync()
-    {
-        if (Session.IsLoggedIn) await LoadGoals();
-    }
-
-    private async Task LoadGoals()
-    {
-        using var db = await DbFactory.CreateDbContextAsync();
-        goals = await db.Goals
-            .Where(g => g.UserId == Session.CurrentUserId!.Value)
-            .Include(g => g.TrainingPlan)
-            .OrderByDescending(g => g.CreatedAt)
-            .ToListAsync();
-
-        // Load saved schedule preferences from first active goal
-        var savedPrefs = goals.FirstOrDefault(g => g.IsActive)?.SchedulePreferencesJson;
-        if (!string.IsNullOrEmpty(savedPrefs))
+        using var db=await DbFactory.CreateDbContextAsync();
+        goals=await db.Goals.AsNoTracking().Include(g=>g.TrainingPlan).Where(g=>g.UserId==Session.CurrentUserId).OrderBy(g=>g.EventDate).ToListAsync();
+        if(initial)
         {
-            schedulePrefs = SchedulePreferences.FromJson(savedPrefs);
-            clubWorkoutType = schedulePrefs.ClubTrainingType ?? WorkoutType.Intervals;
-        }
-    }
-
-    private void SetDistance(double km)
-    {
-        goalForm.TargetDistanceKm = km;
-        RecalcTotalMinutesFromPace();
-    }
-
-    private void OnTotalMinutesChanged(ChangeEventArgs e)
-    {
-        if (int.TryParse(e.Value?.ToString(), out var mins))
-        {
-            goalForm.TargetTotalMinutes = mins;
-            // Recalc pace from total minutes
-            if (goalForm.TargetDistanceKm > 0 && mins > 0)
-            {
-                var secsPerKm = mins * 60.0 / goalForm.TargetDistanceKm;
-                goalForm.PaceMinutes = (int)(secsPerKm / 60);
-                goalForm.PaceSeconds = (int)(secsPerKm % 60);
+            selected=goals.Where(g=>g.IsActive).Select(g=>g.Id).ToHashSet();
+            try { prefs=SchedulePreferences.FromJson(goals.FirstOrDefault(g=>g.IsActive)?.SchedulePreferencesJson); }
+            catch(System.Text.Json.JsonException) {
+                Log.LogWarning("Saved schedule could not be read");
+                prefs=new();error=T("Re-enter your weekly schedule; its saved settings could not be read.", "Add meg újra a heti beosztást; a mentett beállítások nem olvashatók.");
             }
+            prefs.ClubTrainingType??=WorkoutType.Easy;
         }
+        if(goals.Count==0) NewGoal();
     }
-
-    private void OnPaceMinutesChanged(ChangeEventArgs e)
+    void Select(int id){ if(!selected.Remove(id)) selected.Add(id); replaceLegacy=false; }
+    void NewGoal(){form=new Goal {TargetDistanceKm=10,EventDate=DateTime.Today.AddMonths(3)}; objective="finish"; timeMinutes=null; error=null;}
+    void SetPace(ChangeEventArgs args)
     {
-        if (int.TryParse(e.Value?.ToString(), out var pm))
-        {
-            goalForm.PaceMinutes = pm;
-            RecalcTotalMinutesFromPace();
-        }
+        var parts=args.Value?.ToString()?.Trim().Split(':');
+        if(form!=null && parts is [var m,var s] && int.TryParse(m,out var mins) && mins is >=0 and <=60 &&
+            int.TryParse(s,out var secs) && secs is >=0 and <60 && mins*60+secs>0)
+        {timeMinutes=(int)Math.Round((mins*60+secs)*form.TargetDistanceKm/60);error=null;}
+        else { timeMinutes=null; error=T("Enter pace as minutes:seconds, for example 5:30.", "A tempót perc:másodperc formában add meg, például 5:30."); }
     }
-
-    private void OnPaceSecondsChanged(ChangeEventArgs e)
+    void CloseForm(){ form=null; error=null; }
+    async Task Edit(int id)
     {
-        if (int.TryParse(e.Value?.ToString(), out var ps))
-        {
-            goalForm.PaceSeconds = ps;
-            RecalcTotalMinutesFromPace();
-        }
+        using var db=await DbFactory.CreateDbContextAsync();
+        form=await db.Goals.AsNoTracking().SingleAsync(g=>g.Id==id && g.UserId==Session.CurrentUserId);
+        timeMinutes=(int?)form.TargetTime?.TotalMinutes;
+        objective=timeMinutes.HasValue?"time":"finish"; error=null;
     }
-
-    private void RecalcTotalMinutesFromPace()
+    async Task Save()
     {
-        if (goalForm.TargetDistanceKm > 0 && (goalForm.PaceMinutes > 0 || goalForm.PaceSeconds > 0))
-        {
-            var paceSecsPerKm = goalForm.PaceMinutes * 60 + goalForm.PaceSeconds;
-            var totalSecs = paceSecsPerKm * goalForm.TargetDistanceKm;
-            goalForm.TargetTotalMinutes = (int)Math.Round(totalSecs / 60.0);
-        }
+        if(form==null || busy || Session.CurrentUserId is not int uid) return;
+        error=notice=null;
+        if(string.IsNullOrWhiteSpace(form.Name) || form.Name.Trim().Length<2 || form.Name.Length>100 ||
+            form.TargetDistanceKm is <.5 or >500 || form.EventDate.Date<=DateTime.Today || (objective=="time" && timeMinutes is null or <=0 or >6000))
+        {error=T("Check event name, future date, distance and target time.","Ellenőrizd a nevet, a jövőbeli dátumot, a távot és a célidőt.");return;}
+        busy=true;
+        try {
+            using var db=await DbFactory.CreateDbContextAsync();
+            var g=form.Id==0 ? new Goal{UserId=uid} : await db.Goals.SingleAsync(x=>x.Id==form.Id && x.UserId==uid);
+            if(g.Id==0) db.Goals.Add(g);
+            g.Name=form.Name.Trim();g.EventDate=form.EventDate.Date;g.SportType=form.SportType;g.TargetDistanceKm=form.TargetDistanceKm;
+            g.TargetTime=objective=="time"?TimeSpan.FromMinutes(timeMinutes!.Value):null;g.ElevationGainMeters=form.ElevationGainMeters;
+            g.WeeklyMinutes=form.WeeklyMinutes;g.LongestMinutes=form.LongestMinutes;g.LongestKm=form.LongestKm;
+            g.UsualSessions=form.UsualSessions;g.BaseWeeks=form.BaseWeeks;g.RecentResultMinutes=objective=="time"?form.RecentResultMinutes:null;g.UpdatedAt=DateTime.UtcNow;
+            await db.SaveChangesAsync(); selected.Add(g.Id); form=null; await Load();
+            notice=T("Event saved.","Esemény mentve.");
+        } catch(DbUpdateException ex){Log.LogError(ex,"Could not save event"); error=T("The event could not be saved.","Az eseményt nem sikerült menteni.");}
+        finally{busy=false;}
     }
-
-    private async Task SaveGoal()
+    async Task Delete(int id)
     {
-        TimeSpan? targetTime = null;
-        if (goalForm.TargetTotalMinutes > 0)
-        {
-            targetTime = TimeSpan.FromMinutes(goalForm.TargetTotalMinutes);
-        }
-        else if ((goalForm.PaceMinutes > 0 || goalForm.PaceSeconds > 0) && goalForm.TargetDistanceKm > 0)
-        {
-            var paceSecsPerKm = goalForm.PaceMinutes * 60 + goalForm.PaceSeconds;
-            var totalSecs = paceSecsPerKm * goalForm.TargetDistanceKm;
-            targetTime = TimeSpan.FromSeconds(totalSecs);
-        }
-
-        using var db = await DbFactory.CreateDbContextAsync();
-
-        if (editingGoal != null)
-        {
-            var existing = await db.Goals.FindAsync(editingGoal.Id);
-            if (existing != null)
-            {
-                existing.Name = goalForm.Name;
-                existing.SportType = goalForm.SportType;
-                existing.TargetDistanceKm = goalForm.TargetDistanceKm;
-                existing.TargetTime = targetTime;
-                existing.ElevationGainMeters = goalForm.ElevationGainMeters;
-                existing.EventDate = goalForm.EventDate;
-            }
-        }
-        else
-        {
-            var goal = new Goal
-            {
-                UserId = Session.CurrentUserId!.Value,
-                Name = goalForm.Name,
-                SportType = goalForm.SportType,
-                TargetDistanceKm = goalForm.TargetDistanceKm,
-                TargetTime = targetTime,
-                ElevationGainMeters = goalForm.ElevationGainMeters,
-                EventDate = goalForm.EventDate
-            };
-            db.Goals.Add(goal);
-        }
-
-        await db.SaveChangesAsync();
-        editingGoal = null;
-        goalForm = new GoalFormModel();
-        await LoadGoals();
+        using var db=await DbFactory.CreateDbContextAsync();
+        await db.Goals.Where(g=>g.Id==id && g.UserId==Session.CurrentUserId).ExecuteDeleteAsync();
+        selected.Remove(id);deleteId=null;await Load();
     }
-
-    private void EditGoal(Goal goal)
+    async Task Generate()
     {
-        editingGoal = goal;
-        goalForm = new GoalFormModel
-        {
-            Name = goal.Name,
-            SportType = goal.SportType,
-            TargetDistanceKm = goal.TargetDistanceKm,
-            TargetTotalMinutes = goal.TargetTime.HasValue ? (int)goal.TargetTime.Value.TotalMinutes : 0,
-            PaceMinutes = goal.TargetTime.HasValue && goal.TargetDistanceKm > 0
-                ? (int)(goal.TargetTime.Value.TotalSeconds / goal.TargetDistanceKm / 60) : 5,
-            PaceSeconds = goal.TargetTime.HasValue && goal.TargetDistanceKm > 0
-                ? (int)(goal.TargetTime.Value.TotalSeconds / goal.TargetDistanceKm % 60) : 0,
-            ElevationGainMeters = goal.ElevationGainMeters,
-            EventDate = goal.EventDate
-        };
-    }
-
-    private void CancelEdit()
-    {
-        editingGoal = null;
-        goalForm = new GoalFormModel();
-    }
-
-    private async Task ConfirmDelete()
-    {
-        if (goalToDelete == null) return;
-        using var db = await DbFactory.CreateDbContextAsync();
-        var existing = await db.Goals
-            .Include(g => g.TrainingPlan)
-                .ThenInclude(p => p!.Workouts)
-            .FirstOrDefaultAsync(g => g.Id == goalToDelete.Id);
-
-        if (existing != null)
-        {
-            if (existing.TrainingPlan != null)
-            {
-                db.Workouts.RemoveRange(existing.TrainingPlan.Workouts);
-                db.TrainingPlans.Remove(existing.TrainingPlan);
-            }
-            db.Goals.Remove(existing);
-            await db.SaveChangesAsync();
-        }
-
-        goalToDelete = null;
-        await LoadGoals();
-    }
-
-    private async Task GenerateCombinedPlan()
-    {
-        isGenerating = true;
-        Session.IsGeneratingPlan = true;
-        StateHasChanged();
-        try
-        {
-            // Build final schedule preferences
-            if (schedulePrefs.ClubTrainingDay.HasValue)
-                schedulePrefs.ClubTrainingType = clubWorkoutType;
-            else
-                schedulePrefs.ClubTrainingType = null;
-
-            // Save schedule preferences to all active goals
-            using (var db = await DbFactory.CreateDbContextAsync())
-            {
-                var prefsJson = schedulePrefs.ToJson();
-                foreach (var goal in goals.Where(g => g.IsActive))
-                {
-                    var dbGoal = await db.Goals.FindAsync(goal.Id);
-                    if (dbGoal != null) dbGoal.SchedulePreferencesJson = prefsJson;
-                }
-                await db.SaveChangesAsync();
-            }
-
-            await PlanGen.GenerateCombinedPlan(Session.CurrentUserId!.Value,
-                goals.Where(g => g.IsActive).ToList(), selectedMethodology, L.CurrentLanguage, schedulePrefs);
-            Nav.NavigateTo("/plan");
-        }
-        catch (Exception)
-        {
-            errorMessage = L["ErrorGenerate"];
-        }
-        finally
-        {
-            isGenerating = false;
-            Session.IsGeneratingPlan = false;
-            recommendation = null;
-            await LoadGoals();
-        }
-    }
-
-    private async Task ShowMethodologySelection()
-    {
-        showMethodologySection = true;
-        selectedMethodology = TrainingMethodology.Polarized;
-        recommendation = null;
-
-        isLoadingRecommendation = true;
-        StateHasChanged();
-
-        try
-        {
-            var firstActive = goals.FirstOrDefault(g => g.IsActive);
-            if (firstActive != null)
-            {
-                recommendation = await PlanGen.RecommendMethodology(Session.CurrentUserId!.Value, firstActive);
-                selectedMethodology = recommendation.Methodology;
-            }
-        }
-        catch { /* non-critical */ }
-
-        isLoadingRecommendation = false;
-    }
-
-    private void CancelMethodologySelection()
-    {
-        showMethodologySection = false;
-        recommendation = null;
-    }
-
-    private static string MethodKey(TrainingMethodology m, string suffix) => m switch
-    {
-        TrainingMethodology.Polarized => $"Method_Polarized_{suffix}",
-        TrainingMethodology.Pyramidal => $"Method_Pyramidal_{suffix}",
-        TrainingMethodology.Threshold => $"Method_Threshold_{suffix}",
-        TrainingMethodology.HighVolume => $"Method_HighVolume_{suffix}",
-        TrainingMethodology.BlockPeriodization => $"Method_Block_{suffix}",
-        _ => $"Method_Polarized_{suffix}"
-    };
-
-    private void ToggleDay(int idx, bool value)
-    {
-        schedulePrefs.AvailableDays[idx] = value;
-    }
-
-    private void OnClubDayChanged(ChangeEventArgs e)
-    {
-        var val = e.Value?.ToString();
-        if (string.IsNullOrEmpty(val))
-            schedulePrefs.ClubTrainingDay = null;
-        else if (int.TryParse(val, out var day))
-            schedulePrefs.ClubTrainingDay = day;
+        if(busy || Session.CurrentUserId is not int uid)return;
+        busy=Session.IsGeneratingPlan=true;error=notice=null;
+        try {await Planner.GenerateAsync(uid,selected.ToArray(),prefs,L.CurrentLanguage,coach,replaceLegacy);Nav.NavigateTo("/plan");}
+        catch(PlanInputException ex){error=ex.Message;}
+        catch(DbUpdateException ex){Log.LogError(ex,"Could not save calendar");error=L["ErrorGenerate"];}
+        finally{busy=Session.IsGeneratingPlan=false;}
     }
 }

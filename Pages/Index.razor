@@ -1,312 +1,157 @@
-﻿@page "/"
-@inject UserSessionService Session
-@inject LocalizationService L
-@inject IDbContextFactory<AppDbContext> DbFactory
-@inject StravaService Strava
-@inject NavigationManager NavManager
+@page "/"
+@inherits DiaryPageBase
 
-<PageTitle>TrainerApp — @L["Dashboard"]</PageTitle>
+<PageTitle>@T("Today", "Ma") — TrainerApp</PageTitle>
 
-@if (!Session.IsLoggedIn)
-{
-    @if (authError != null)
+<div class="diary today-page" lang="@L.CurrentLanguage">
+    @if (!Session.IsLoggedIn)
     {
-        <div class="alert alert-warning alert-dismissible mt-3">
-            @authError
-            <button type="button" class="btn-close" @onclick="() => authError = null"></button>
-        </div>
-    }
-    <div class="text-center mt-5">
-        <h1 class="display-4">@L["LandingTitle"]</h1>
-        <p class="lead text-muted mt-3">@((MarkupString)L["LandingSubtitle"].Replace("\n", "<br />"))</p>
-        <a href="/strava/login" class="btn btn-warning btn-lg mt-4 fw-bold px-5">
-            @L["ConnectStrava"]
-        </a>
-        <div class="row mt-5 justify-content-center">
-            <div class="col-md-3">
-                <div class="card text-center p-3 position-relative">
-                    <span class="badge bg-primary rounded-pill position-absolute top-0 start-50 translate-middle fs-6">1</span>
-                    <h5 class="mt-2">@L["Step1Title"]</h5>
-                    <p class="text-muted small">@L["Step1Desc"]</p>
-                </div>
-            </div>
-            <div class="col-md-1 d-flex align-items-center justify-content-center">
-                <span class="fs-3 text-muted">→</span>
-            </div>
-            <div class="col-md-3">
-                <div class="card text-center p-3 position-relative">
-                    <span class="badge bg-primary rounded-pill position-absolute top-0 start-50 translate-middle fs-6">2</span>
-                    <h5 class="mt-2">@L["Step2Title"]</h5>
-                    <p class="text-muted small">@L["Step2Desc"]</p>
-                </div>
-            </div>
-            <div class="col-md-1 d-flex align-items-center justify-content-center">
-                <span class="fs-3 text-muted">→</span>
-            </div>
-            <div class="col-md-3">
-                <div class="card text-center p-3 position-relative">
-                    <span class="badge bg-primary rounded-pill position-absolute top-0 start-50 translate-middle fs-6">3</span>
-                    <h5 class="mt-2">@L["Step3Title"]</h5>
-                    <p class="text-muted small">@L["Step3Desc"]</p>
-                </div>
-            </div>
-        </div>
-    </div>
-}
-else
-{
-    <h2>@L["Dashboard"]</h2>
-
-    @if (!string.IsNullOrEmpty(errorMessage))
-    {
-        <div class="alert alert-danger alert-dismissible fade show">@errorMessage <button type="button" class="btn-close" @onclick="() => errorMessage = null"></button></div>
-    }
-    @if (!string.IsNullOrEmpty(successMessage))
-    {
-        <div class="alert alert-success alert-dismissible fade show">@successMessage <button type="button" class="btn-close" @onclick="() => successMessage = null"></button></div>
-    }
-
-    @if (isLoading)
-    {
-        <p><em>@L["LoadingData"]</em></p>
+        <section class="diary-intro">
+            <h1>@T("Train for your next race.", "Készülj a következő versenyedre!")</h1>
+            <p class="diary-lead">@T("Set a running or cycling goal. See what to do each day, how long it takes and why it belongs in your week.",
+                "Adj meg futó- vagy kerékpáros célt! A naptárból megtudod, melyik nap mit eddz, mennyi ideig tart, és miért segít a felkészülésben.")</p>
+            @if (LoginError is not null)
+            {
+                <p class="diary-error" role="alert">@(LoginError == "rate_limited"
+                    ? T("Sign-in is temporarily unavailable. Please try again later.", "A bejelentkezés átmenetileg nem érhető el. Próbáld újra később!")
+                    : T("Sign-in didn't finish. Please try connecting again.", "A bejelentkezés nem fejeződött be. Próbálj újra csatlakozni!"))</p>
+            }
+            <StravaConnect />
+            <p class="diary-note">@T("You enter your training history yourself, separately for running and cycling. The planner doesn't use your Strava activities.",
+                "A futó- és kerékpáros előzményeidet külön, te adod meg. A tervező nem használja a Strava-tevékenységeidet.")</p>
+        </section>
     }
     else
     {
-        <div class="row mt-3">
-            <div class="col-md-3">
-                <div class="card bg-primary text-white p-3">
-                    <h6>@L["TotalActivities"]</h6>
-                    <h2>@totalActivities</h2>
-                </div>
-            </div>
-            <div class="col-md-3">
-                <div class="card bg-success text-white p-3">
-                    <h6>@L["Runs"]</h6>
-                    <h2>@totalRuns</h2>
-                </div>
-            </div>
-            <div class="col-md-3">
-                <div class="card bg-info text-white p-3">
-                    <h6>@L["Rides"]</h6>
-                    <h2>@totalRides</h2>
-                </div>
-            </div>
-            <div class="col-md-3">
-                <div class="card bg-warning text-dark p-3">
-                    <h6>@L["ActiveGoals"]</h6>
-                    <h2>@activeGoals</h2>
-                </div>
-            </div>
-        </div>
+        <header class="diary-heading">
+            <h1>@T("Today", "Ma")</h1>
+            <time datetime="@IsoDate(today)">@DateLabel(today, "dddd, d MMMM", "MMMM d., dddd")</time>
+        </header>
 
-        <div class="row mt-4">
-            <div class="col-md-6">
-                <div class="card">
-                    <div class="card-header d-flex justify-content-between align-items-center">
-                        <strong>@L["RecentActivities"]</strong>
-                        <button class="btn btn-sm btn-outline-primary" @onclick="SyncActivities" disabled="@isSyncing">
-                            @(isSyncing ? L["Syncing"] : L["SyncFromStrava"])
+        @if (loading)
+        {
+            <p role="status">@T("Loading your week…", "A heted betöltése…")</p>
+        }
+        else if (loadFailed)
+        {
+            <p role="alert" class="diary-error">@T("We couldn't load your workouts.", "Nem sikerült betölteni az edzéseidet.")</p>
+            <button type="button" class="diary-button" @onclick="LoadAsync">@T("Try again", "Újra")</button>
+        }
+        else if (workouts.Count > 0)
+        {
+            var nextDate = workouts[0].ScheduledDate.Date;
+            @if (nextDate > today)
+            {
+                <p class="diary-note">@T("No session scheduled today. Here's what's next.", "Mára nincs tervezett edzésed. Ez következik:")</p>
+            }
+            @foreach (var w in workouts)
+            {
+                <section @key="w.Id" class="session-sheet">
+                    <div class="sheet-heading">
+                        <h2>@WorkoutTitle(w)</h2>
+                        <span class="sheet-sport">@Sport(w.SportType) · @Kind(w.WorkoutType)</span>
+                    </div>
+                    <dl class="session-facts">
+                        <div>
+                            <dt>@T("When", "Mikor")</dt>
+                            <dd>@(nextDate == today ? T("Today", "Ma") : DateLabel(nextDate, "ddd, d MMM", "MMM d., ddd"))</dd>
+                        </div>
+                        <div>
+                            <dt>@L["Duration"]</dt>
+                            <dd>@(w.TargetDurationMinutes is int minutes ? Minutes(minutes) : T("Not set", "Nincs megadva"))</dd>
+                        </div>
+                        @if (w.TargetDistanceKm is double km)
+                        {
+                            <div><dt>@L["Distance"]</dt><dd>@km.ToString("0.##", Culture) km</dd></div>
+                        }
+                    </dl>
+                    <p class="sheet-goal"><strong>@T("Goal", "Cél"):</strong> @w.TrainingPlan.Goal.Name</p>
+                    @if (!string.IsNullOrWhiteSpace(w.Description))
+                    {
+                        <h3>@T("Why this session?", "Miért ez az edzés?")</h3>
+                        <p class="sheet-purpose">@w.Description</p>
+                    }
+                    <div class="sheet-actions">
+                        <button class="diary-button sheet-complete" type="button" disabled="@saving"
+                                @onclick="() => ToggleAsync(w)">
+                            @(w.IsCompleted ? T("Undo completion", "Teljesítés visszavonása") : T("Mark complete", "Megjelölés teljesítettként"))
                         </button>
+                        @if (w.IsCompleted)
+                        {
+                            <span>@T("✓ Completed", "✓ Teljesítve")</span>
+                        }
                     </div>
-                    <div class="card-body p-0">
-                        <table class="table table-striped mb-0">
-                            <thead>
-                                <tr>
-                                    <th>@L["Date"]</th>
-                                    <th>@L["Name"]</th>
-                                    <th>@L["Type"]</th>
-                                    <th>@L["Distance"]</th>
-                                    <th>@L["PaceSpeed"]</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                @foreach (var a in recentActivities)
-                                {
-                                    <tr>
-                                        <td>@a.StartDate.ToString("MMM dd")</td>
-                                        <td>@a.Name</td>
-                                        <td>@(a.SportType == SportType.Run ? "🏃" : "🚴")</td>
-                                        <td>@a.DistanceKm.ToString("F1") km</td>
-                                        <td>@(a.SportType == SportType.Run ? a.PacePerKm + " /km" : a.SpeedKmh.ToString("F1") + " km/h")</td>
-                                    </tr>
-                                }
-                            </tbody>
-                        </table>
-                    </div>
-                </div>
-            </div>
-
-            <div class="col-md-6">
-                <div class="card">
-                    <div class="card-header"><strong>@L["WeekSummary"]</strong></div>
-                    <div class="card-body">
-                        <div class="row">
-                            <div class="col-6">
-                                <h6 class="text-muted">@L["Distance"]</h6>
-                                <h4>@weeklyDistanceKm.ToString("F1") km</h4>
-                            </div>
-                            <div class="col-6">
-                                <h6 class="text-muted">@L["Duration"]</h6>
-                                <h4>@weeklyDuration</h4>
-                            </div>
-                        </div>
-                        <div class="row mt-3">
-                            <div class="col-6">
-                                <h6 class="text-muted">@L["Activities"]</h6>
-                                <h4>@weeklyCount</h4>
-                            </div>
-                            <div class="col-6">
-                                <h6 class="text-muted">@L["AvgPaceRuns"]</h6>
-                                <h4>@weeklyAvgPace</h4>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
-                @if (upcomingWorkouts.Any())
+                </section>
+            }
+            <p class="diary-status" role="status">@notice</p>
+            <a class="diary-link" href="@($"/plan?week={IsoDate(nextDate)}")">@T("View this week in the calendar", "A hét megnyitása a naptárban") <span aria-hidden="true">→</span></a>
+        }
+        else
+        {
+            <section class="diary-intro">
+                <h2>@(hasPlan ? T("No upcoming workouts", "Nincs közelgő edzésed") : T("Build your first week", "Tervezd meg az első heted!"))</h2>
+                <p class="diary-lead">@(hasPlan
+                    ? T("You can revisit completed sessions in your calendar or set your next race goal.", "A naptárban megnézheted a teljesített edzéseket, vagy megadhatod a következő versenycélodat.")
+                    : T("Choose a running or cycling event and tell us about your recent training in that sport. Your plan starts from the history you enter, not from Strava activities.",
+                        "Válassz futó- vagy kerékpáros versenyt, és add meg az adott sportágban végzett közelmúltbeli edzéseidet. A terv az általad megadott előzményekből készül, nem a Strava-tevékenységeidből."))</p>
+                <a class="diary-button" href="/goals">@T("Set up a race goal", "Versenycél megadása")</a>
+                @if (hasPlan)
                 {
-                    <div class="card mt-3">
-                        <div class="card-header"><strong>@L["UpcomingWorkouts"]</strong></div>
-                        <ul class="list-group list-group-flush">
-                            @foreach (var w in upcomingWorkouts)
-                            {
-                                <li class="list-group-item d-flex justify-content-between">
-                                    <span>@w.ScheduledDate.ToString("ddd MMM dd") — @w.WorkoutTypeDisplay</span>
-                                    <span class="text-muted">@(w.TargetDistanceKm?.ToString("F1") ?? "--") km</span>
-                                </li>
-                            }
-                        </ul>
-                    </div>
+                    <a class="diary-link" href="/plan">@T("Open calendar", "Naptár megnyitása")</a>
                 }
-            </div>
-        </div>
+            </section>
+        }
     }
-}
+</div>
 
 @code {
-    private bool isLoading = true;
-    private string? authError;
+    [SupplyParameterFromQuery(Name = "error")] public string? LoginError { get; set; }
+    private DateTime today = DateTime.Today;
+    private List<Workout> workouts = [];
+    private bool loading, loadFailed, hasPlan, saving;
+    private string? notice;
 
-    private static string NextStravaReset()
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
     {
-        var now = DateTime.UtcNow;
-        var mins = now.Minute;
-        var nextQuarter = mins < 15 ? 15 : mins < 30 ? 30 : mins < 45 ? 45 : 60;
-        var resetUtc = new DateTime(now.Year, now.Month, now.Day, now.Hour, 0, 0, DateTimeKind.Utc).AddMinutes(nextQuarter);
-        return resetUtc.ToLocalTime().ToString("HH:mm");
-    }
-    private bool isSyncing;
-    private string? errorMessage;
-    private string? successMessage;
-    private int totalActivities, totalRuns, totalRides, activeGoals, weeklyCount;
-    private double weeklyDistanceKm;
-    private string weeklyDuration = "--";
-    private string weeklyAvgPace = "--";
-    private List<Activity> recentActivities = new();
-    private List<Workout> upcomingWorkouts = new();
-
-    protected override async Task OnInitializedAsync()
-    {
-        // Check for auth errors from OAuth redirect
-        var uri = new Uri(NavManager.Uri);
-        var query = System.Web.HttpUtility.ParseQueryString(uri.Query);
-        var error = query["error"];
-        if (!string.IsNullOrEmpty(error))
-        {
-            authError = error switch
-            {
-                "rate_limited" => L.CurrentLanguage == "hu"
-                    ? $"⚠️ Strava API korlát elérve. Az ingyenes csomag: 100 olvasási kérés/15 perc, 1000/nap. Próbáld újra {NextStravaReset()} után."
-                    : $"⚠️ Strava API rate limit reached. Free tier: 100 read requests/15 min, 1,000/day. Try again after {NextStravaReset()}.",
-                "auth_failed" => L.CurrentLanguage == "hu"
-                    ? "❌ Strava bejelentkezés sikertelen. Kérlek próbáld újra."
-                    : "❌ Strava authentication failed. Please try again.",
-                "invalid_state" => L.CurrentLanguage == "hu"
-                    ? "❌ Érvénytelen bejelentkezési kérés. Kérlek próbáld újra."
-                    : "❌ Invalid login request. Please try again.",
-                _ => L.CurrentLanguage == "hu"
-                    ? $"❌ Hiba: {error}"
-                    : $"❌ Error: {error}"
-            };
-        }
-
-        if (!Session.IsLoggedIn) { isLoading = false; return; }
-        await LoadDashboard();
-    }
-
-    private async Task LoadDashboard()
-    {
-        isLoading = true;
-        var userId = Session.CurrentUserId!.Value;
-
-        using var db = await DbFactory.CreateDbContextAsync();
-
-        totalActivities = await db.Activities.CountAsync(a => a.UserId == userId);
-        totalRuns = await db.Activities.CountAsync(a => a.UserId == userId && a.SportType == SportType.Run);
-        totalRides = await db.Activities.CountAsync(a => a.UserId == userId && a.SportType == SportType.Ride);
-        activeGoals = await db.Goals.CountAsync(g => g.UserId == userId && g.IsActive);
-
-        recentActivities = await db.Activities
-            .Where(a => a.UserId == userId)
-            .OrderByDescending(a => a.StartDate)
-            .Take(10)
-            .ToListAsync();
-
-        // Weekly stats
-        var weekAgo = DateTime.UtcNow.AddDays(-7);
-        var weekActivities = await db.Activities
-            .Where(a => a.UserId == userId && a.StartDate >= weekAgo)
-            .ToListAsync();
-
-        weeklyCount = weekActivities.Count;
-        weeklyDistanceKm = weekActivities.Sum(a => a.DistanceKm);
-        var totalSecs = weekActivities.Sum(a => a.MovingTimeSeconds);
-        var ts = TimeSpan.FromSeconds(totalSecs);
-        weeklyDuration = $"{(int)ts.TotalHours}h {ts.Minutes}m";
-
-        var runs = weekActivities.Where(a => a.SportType == SportType.Run).ToList();
-        if (runs.Any() && runs.Sum(a => a.DistanceKm) > 0)
-        {
-            var avgPace = runs.Sum(a => a.MovingTimeSeconds) / runs.Sum(a => a.DistanceKm);
-            weeklyAvgPace = $"{(int)(avgPace / 60)}:{(int)(avgPace % 60):D2} /km";
-        }
-
-        // Upcoming workouts
-        var today = DateTime.UtcNow.Date;
-        upcomingWorkouts = await db.Workouts
-            .Include(w => w.TrainingPlan)
-            .Where(w => w.TrainingPlan.UserId == userId && w.ScheduledDate >= today && !w.IsCompleted)
-            .OrderBy(w => w.ScheduledDate)
-            .Take(5)
-            .ToListAsync();
-
-        isLoading = false;
-    }
-
-    private async Task SyncActivities()
-    {
-        isSyncing = true;
-        errorMessage = null;
-        successMessage = null;
-        StateHasChanged();
+        if (Session.CurrentUserId is not int athleteId) return;
+        loading = true;
+        loadFailed = false;
         try
         {
-            using var db = await DbFactory.CreateDbContextAsync();
-            var user = await db.Users.FindAsync(Session.CurrentUserId!.Value);
-            if (user != null)
+            today = DateTime.Today;
+            var tomorrow = today.AddDays(1);
+            await using var db = await DbFactory.CreateDbContextAsync();
+            var sessions = OwnedWorkouts(db, athleteId).AsNoTracking()
+                .Where(w => w.TrainingPlan.Goal.IsActive && w.WorkoutType != WorkoutType.Rest
+                    && w.ScheduledDate >= today && (w.ScheduledDate < tomorrow || !w.IsCompleted));
+            var first = await sessions.MinAsync(w => (DateTime?)w.ScheduledDate);
+            if (first is DateTime date)
             {
-                await Strava.SyncActivitiesAsync(user);
-                successMessage = L["SuccessSync"];
-                await LoadDashboard();
+                var start = date.Date;
+                var end = start.AddDays(1);
+                workouts = await sessions.Where(w => w.ScheduledDate >= start && w.ScheduledDate < end)
+                    .Include(w => w.TrainingPlan).ThenInclude(p => p.Goal)
+                    .OrderBy(w => w.ScheduledDate).ThenBy(w => w.Id).ToListAsync();
             }
+            else { workouts.Clear(); }
+            hasPlan = workouts.Count > 0 || await OwnedPlans(db, athleteId).AnyAsync();
         }
-        catch (Exception)
+        catch (Exception) { loadFailed = true; }
+        finally { loading = false; }
+    }
+
+    private async Task ToggleAsync(Workout workout)
+    {
+        if (saving) return;
+        saving = true;
+        try
         {
-            errorMessage = L["ErrorSync"];
+            var saved = await SetCompletionAsync(workout);
+            notice = saved ? (workout.IsCompleted ? T("Workout completed.", "Edzés teljesítve.") : T("Marked as planned.", "Ismét tervezett edzés.")) : L["ErrorSave"];
         }
-        finally
-        {
-            isSyncing = false;
-        }
+        catch (Exception) { notice = L["ErrorSave"]; }
+        finally { saving = false; }
     }
 }

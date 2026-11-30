@@ -1,0 +1,41 @@
+@page "/account"
+@model TrainerApp.Pages.AccountModel
+@addTagHelper *, Microsoft.AspNetCore.Mvc.TagHelpers
+<!doctype html>
+<html lang="@(Model.Hu ? "hu" : "en")">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>@Model.T("Account", "Fiók") — TrainerApp</title>
+    <link rel="stylesheet" href="/css/bootstrap/bootstrap.min.css" />
+    <link rel="stylesheet" href="/css/site.css" />
+</head>
+<body>
+    <main class="container py-4">
+        <a href="/">← @Model.T("Today", "Ma")</a>
+        <h1 class="mt-4">@Model.T("Account", "Fiók")</h1>
+        <p>@Model.T("Signed in with Strava", "Stravával bejelentkezve")@(!string.IsNullOrEmpty(Model.Name) ? $" · {Model.Name}" : "")</p>
+        <p>@Model.T("Signing out or switching accounts keeps your diary and does not revoke Strava access. To choose another athlete, you may need to sign out on strava.com first.",
+            "A kijelentkezés és a fiókváltás megtartja a naplódat és a Strava-kapcsolatot. Másik sportoló választásához szükség lehet kijelentkezésre a strava.com oldalon is.")</p>
+        <div class="d-flex flex-wrap gap-2">
+            <form method="post" asp-page-handler="Logout"><button class="btn btn-outline-dark">@Model.T("Sign out", "Kijelentkezés")</button></form>
+            <form method="post" asp-page-handler="Switch"><button class="btn btn-outline-dark">@Model.T("Switch account", "Fiókváltás")</button></form>
+        </div>
+        <hr class="my-4" />
+        <h2>@Model.T("Disconnect and delete", "Leválasztás és törlés")</h2>
+        <p>@Model.T("This revokes this athlete’s Strava authorization, signs out every TrainerApp session for this athlete, and permanently deletes their local account, goals, plans, workouts and any previously imported activities. Activities on Strava are not deleted.",
+            "Ez visszavonja a sportoló Strava-engedélyét, minden eszközön kijelentkezteti a TrainerAppból, végleg törli a helyi fiókját, céljait, terveit, edzéseit és a korábban importált tevékenységeit. A Straván tárolt tevékenységek nem törlődnek.")</p>
+        @if (Model.Error != null)
+        {
+            <div class="alert alert-warning" role="alert">@Model.Error <a href="/strava/login">@Model.T("Reconnect", "Újracsatlakozás")</a></div>
+        }
+        <form method="post" asp-page-handler="Delete">
+            <div class="form-check mb-3">
+                <input asp-for="ConfirmDelete" type="checkbox" class="form-check-input" required />
+                <label asp-for="ConfirmDelete">@Model.T("Permanently delete my TrainerApp account and diary.", "Véglegesen törlöm a TrainerApp-fiókomat és a naplómat.")</label>
+            </div>
+            <button class="btn btn-outline-danger">@Model.T("Revoke access and delete my data", "Hozzáférés visszavonása és adataim törlése")</button>
+        </form>
+    </main>
+</body>
+</html>

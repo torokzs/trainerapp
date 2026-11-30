@@ -1,0 +1,35 @@
+# Strava accounts and legacy-data review
+
+The activity viewer makes one bounded request per page the athlete asks to see. It does not import activities, calculate fitness, match workouts, send data to a coach, or use database activity rows. Leaving the viewer discards the displayed page. Login, opening the diary and generating a plan do not fetch activities.
+
+The app requests `read,activity:read` (not access to private “Only You” activities). Strava's own application capacity, athlete approvals, scopes and shared rate limits still apply. An empty page is not a failed request: permissions, revocation, provider errors and throttling have separate outcomes.
+
+## Login and removal
+
+- The encrypted, HttpOnly authentication cookie is checked against a per-login server entry. The old `UserId` cookie is ignored. Tickets last seven days without sliding renewal. This is a **single-instance** deployment: a restart signs everyone out; do not scale it out without shared session invalidation, token-refresh coordination, rate-limit state, and an appropriate shared database.
+- Sign out and Switch account retire only that browser login, including its other tabs. Neither action calls Strava or deletes anything. Strava controls its own account chooser. A full account change requires a fresh OAuth callback.
+- Account → **Revoke access and delete my data** is a confirmed, antiforgery-protected POST. On successful provider revocation (or a definitively invalid refresh grant), it deletes that owner's SQLite account and dependent data. Other accounts and activities on Strava remain untouched. Provider/network errors do not silently count as successful revocation.
+- If an athlete revokes access on strava.com, the app detects the invalid grant on its next attempted provider operation; there is no polling or Strava webhook subscription. A confirmed invalid grant clears stored credentials and retires all of that athlete's logins. It does **not** silently destroy the independent diary. A disconnected athlete can reconnect and explicitly request deletion, or contact the operator for verified removal.
+- New and refreshed OAuth tokens use ASP.NET Core Data Protection. Protect the SQLite file, backups, and persistent Data Protection key ring; keep access restricted. Existing plaintext grants are rewritten at refresh/reconnect, not by a bulk startup operation.
+
+## Upgrade and legacy cleanup
+
+Old versions stored raw activities, activity-derived plans, workouts and AI descriptions. An upgrade **does not** retroactively erase those records. The compatibility column `TrainingPlans.ManualBaseline` defaults to `0`; only newly generated manual-baseline plans are eligible for the diary/coach. **Never bulk mark old rows as manual.** No cleanup from this guide runs automatically.
+
+Before using an existing database, an authorized administrator must review retention obligations (including Strava's API terms and deletion requests), inventory the historic data, and schedule prompt removal. Do not copy raw activities, training descriptions or tokens into tickets, fixtures, logs, spreadsheets or AI tools.
+
+1. Stop application writes and work under the site's access, backup and retention policies. If a rollback copy is necessary, keep it encrypted, restrict access, set an expiry and include backups/replicas in the deletion review.
+2. Obtain counts without exporting content. After the compatibility columns exist, the following are **read-only**:
+
+   ```sql
+   SELECT UserId, COUNT(*) AS legacy_activities FROM Activities GROUP BY UserId;
+   SELECT UserId, COUNT(*) AS legacy_plans
+     FROM TrainingPlans WHERE ManualBaseline = 0 GROUP BY UserId;
+   SELECT COUNT(*) AS inconsistent_plan_owners
+     FROM TrainingPlans p LEFT JOIN Goals g ON g.Id = p.GoalId
+     WHERE g.Id IS NULL OR g.UserId <> p.UserId;
+   ```
+
+3. If ownership is inconsistent, stop and resolve it separately. Confirm the athlete(s), specific legacy plans, affected workouts/completions, applicable deadlines, and authorization to remove them. Do not treat manual goals or newer plans as disposable.
+4. With SQLite foreign keys enabled, use a reviewed transaction limited to the approved `Activities.UserId` and approved `TrainingPlans.Id`, `UserId` and `ManualBaseline = 0`. Deleting a plan also deletes its workouts. Keep its goals and unrelated plans. Compare affected counts before commit; roll back on any mismatch. Leave rows quarantined from the UI/coach pending a decision, not as an indefinite retention policy.
+5. Verify the approved rows and dependent workouts are absent, other athletes and manual plans are unchanged, and `PRAGMA foreign_key_check` returns no violations. Follow the site's policy for SQLite free pages/WAL, backups and restoration (including reapplying deletions). Record counts and sign-off, not payloads. Do not run these operations against production from a development session.

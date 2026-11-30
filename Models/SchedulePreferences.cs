@@ -21,6 +21,7 @@ public class SchedulePreferences
 
     /// <summary>Maximum training sessions per week (including club). Default: 6 (1 rest day).</summary>
     public int MaxSessionsPerWeek { get; set; } = 6;
+    public int? MaxMinutesPerWeek { get; set; }
 
     // Day name helpers
     public static readonly string[] DayNames = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -30,8 +31,10 @@ public class SchedulePreferences
     public static SchedulePreferences FromJson(string? json)
     {
         if (string.IsNullOrEmpty(json)) return new SchedulePreferences();
-        try { return JsonSerializer.Deserialize<SchedulePreferences>(json) ?? new SchedulePreferences(); }
-        catch { return new SchedulePreferences(); }
+        var result = JsonSerializer.Deserialize<SchedulePreferences>(json);
+        if (result?.AvailableDays is not { Length: 7 })
+            throw new JsonException("Schedule must have seven available-day flags.");
+        return result;
     }
 
     public int TrainingDaysCount => AvailableDays.Count(d => d);

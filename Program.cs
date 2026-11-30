@@ -1,63 +1,83 @@
+using System.Security.Cryptography;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.EntityFrameworkCore;
 using TrainerApp.Data;
 using TrainerApp.Services;
 
 var builder = WebApplication.CreateBuilder(args);
-
-// Add services to the container.
 builder.Services.AddRazorPages();
 builder.Services.AddServerSideBlazor();
-builder.Services.AddHttpContextAccessor();
-
-// Database
-builder.Services.AddDbContext<AppDbContext>(options =>
-    options.UseSqlite(builder.Configuration.GetConnectionString("DefaultConnection")));
+builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme).AddCookie(options =>
+{
+    options.Cookie.Name = builder.Environment.IsDevelopment() ? "TrainerApp.Auth" : "__Host-TrainerApp.Auth";
+    options.Cookie.Path = "/";
+    options.Cookie.HttpOnly = true;
+    options.Cookie.SameSite = SameSiteMode.Lax;
+    options.Cookie.SecurePolicy = builder.Environment.IsDevelopment() ? CookieSecurePolicy.SameAsRequest : CookieSecurePolicy.Always;
+    options.LoginPath = "/";
+    options.SlidingExpiration = false;
+    options.ExpireTimeSpan = StravaLogins.Lifetime;
+    options.Events.OnValidatePrincipal = context =>
+    {
+        var logins = context.HttpContext.RequestServices.GetRequiredService<StravaLogins>();
+        if (context.Principal == null || logins.Resolve(context.Principal) == null)
+            context.RejectPrincipal();
+        return Task.CompletedTask;
+    };
+});
+builder.Services.AddAuthorization();
 builder.Services.AddDbContextFactory<AppDbContext>(options =>
-    options.UseSqlite(builder.Configuration.GetConnectionString("DefaultConnection")), ServiceLifetime.Scoped);
-
-// Services
+    options.UseSqlite(builder.Configuration.GetConnectionString("DefaultConnection")));
 builder.Services.Configure<StravaSettings>(builder.Configuration.GetSection("Strava"));
 builder.Services.Configure<AzureOpenAISettings>(builder.Configuration.GetSection("AzureOpenAI"));
-builder.Services.AddHttpClient<StravaService>();
+builder.Services.AddHttpClient<StravaService>(client =>
+    {
+        client.Timeout = TimeSpan.FromSeconds(15);
+        client.MaxResponseContentBufferSize = 2 * 1024 * 1024;
+    })
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+builder.Services.AddSingleton<StravaLogins>();
+builder.Services.AddSingleton<StravaRequestGate>();
 builder.Services.AddScoped<TrainingPlanGenerator>();
 builder.Services.AddScoped<UserSessionService>();
 builder.Services.AddScoped<LocalizationService>();
 
 var app = builder.Build();
-
-// Database migration
 using (var scope = app.Services.CreateScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
     db.Database.EnsureCreated();
-
-    // Add columns that may not exist in older databases
     var conn = db.Database.GetDbConnection();
     await conn.OpenAsync();
     using var cmd = conn.CreateCommand();
-    foreach (var (table, column, type, def) in new[]
+    foreach (var (table, column, definition) in new[]
     {
-        ("Goals", "ElevationGainMeters", "REAL", "NULL"),
-        ("Goals", "IsDeleted", "INTEGER", "0"),
-        ("TrainingPlans", "AiDescription", "TEXT", "NULL"),
-        ("TrainingPlans", "Methodology", "INTEGER", "0"),
-        ("Activities", "UpdatedAt", "TEXT", "NULL"),
-        ("Goals", "UpdatedAt", "TEXT", "NULL"),
-        ("Workouts", "UpdatedAt", "TEXT", "NULL"),
-        ("Workouts", "CompletedAt", "TEXT", "NULL"),
-        ("TrainingPlans", "WeeklyVolumes", "TEXT", "NULL"),
-        ("Goals", "SchedulePreferencesJson", "TEXT", "NULL"),
+        ("Goals", "ElevationGainMeters", "REAL NULL"),
+        ("Goals", "IsDeleted", "INTEGER DEFAULT 0"),
+        ("TrainingPlans", "AiDescription", "TEXT NULL"),
+        ("TrainingPlans", "Methodology", "INTEGER DEFAULT 0"),
+        ("Activities", "UpdatedAt", "TEXT NULL"),
+        ("Goals", "UpdatedAt", "TEXT NULL"),
+        ("Workouts", "UpdatedAt", "TEXT NULL"),
+        ("Workouts", "CompletedAt", "TEXT NULL"),
+        ("TrainingPlans", "WeeklyVolumes", "TEXT NULL"),
+        ("Goals", "SchedulePreferencesJson", "TEXT NULL"),
+        ("Goals", "WeeklyMinutes", "INTEGER NULL"),
+        ("Goals", "UsualSessions", "INTEGER NULL"),
+        ("Goals", "LongestMinutes", "INTEGER NULL"),
+        ("Goals", "BaseWeeks", "INTEGER NULL"),
+        ("Goals", "LongestKm", "REAL NULL"),
+        ("Goals", "RecentResultMinutes", "INTEGER NULL"),
+        ("TrainingPlans", "ManualBaseline", "INTEGER NOT NULL DEFAULT 0"),
     })
     {
-        try
-        {
-            cmd.CommandText = $"ALTER TABLE \"{table}\" ADD COLUMN \"{column}\" {type} DEFAULT {def};";
-            await cmd.ExecuteNonQueryAsync();
-        }
-        catch { /* column already exists */ }
+        cmd.CommandText = $"SELECT COUNT(*) FROM pragma_table_info('{table}') WHERE name = '{column}' COLLATE NOCASE";
+        if (Convert.ToInt64(await cmd.ExecuteScalarAsync()) != 0) continue;
+        cmd.CommandText = $"ALTER TABLE \"{table}\" ADD COLUMN \"{column}\" {definition};";
+        await cmd.ExecuteNonQueryAsync();
     }
 
-    // Add indexes if missing
     foreach (var sql in new[]
     {
         "CREATE INDEX IF NOT EXISTS IX_Activities_UserId_StartDate ON Activities(UserId, StartDate);",
@@ -70,7 +90,6 @@ using (var scope = app.Services.CreateScope())
     }
 }
 
-// Configure the HTTP request pipeline.
 if (!app.Environment.IsDevelopment())
 {
     app.UseExceptionHandler("/Error");
@@ -79,108 +98,63 @@ if (!app.Environment.IsDevelopment())
 
 app.UseStaticFiles();
 app.UseRouting();
-
-// Cookie helpers
-CookieOptions SecureCookie(int days = 7) => new()
+app.Use(async (ctx, next) =>
 {
-    HttpOnly = true,
-    Secure = !app.Environment.IsDevelopment(),
-    SameSite = SameSiteMode.Strict,
-    Expires = DateTimeOffset.UtcNow.AddDays(days)
-};
-
-// OAuth state cookie needs Lax — Strict blocks it on cross-site redirect from Strava
-CookieOptions OAuthStateCookie() => new()
-{
-    HttpOnly = true,
-    Secure = !app.Environment.IsDevelopment(),
-    SameSite = SameSiteMode.Lax,
-    Expires = DateTimeOffset.UtcNow.AddMinutes(10)
-};
-
-// Strava OAuth callback
-app.MapGet("/strava/callback", async (HttpContext ctx, StravaService strava) =>
-{
-    var code = ctx.Request.Query["code"].ToString();
-    var state = ctx.Request.Query["state"].ToString();
-
-    if (string.IsNullOrEmpty(code))
-    {
-        ctx.Response.Redirect("/?error=no_code");
-        return;
-    }
-
-    // Validate OAuth state to prevent CSRF
-    if (!ctx.Request.Cookies.TryGetValue("OAuthState", out var savedState) || state != savedState)
-    {
-        ctx.Response.Redirect("/?error=invalid_state");
-        return;
-    }
-    ctx.Response.Cookies.Delete("OAuthState");
-
-    var user = await strava.ExchangeCodeAsync(code);
-    if (user == null)
-    {
-        ctx.Response.Redirect("/?error=auth_failed");
-        return;
-    }
-    if (user.Id == -429) // rate limited sentinel
-    {
-        ctx.Response.Redirect("/?error=rate_limited");
-        return;
-    }
-
-    ctx.Response.Cookies.Append("UserId", user.Id.ToString(), SecureCookie(30));
-
-    // Only sync if >1 hour since last sync
-    if (DateTime.UtcNow - user.LastSyncAt > TimeSpan.FromHours(1))
-    {
-        try { await strava.SyncActivitiesAsync(user); }
-        catch (Exception ex) { app.Logger.LogWarning(ex, "Auto-sync failed"); }
-    }
-
-    ctx.Response.Redirect("/");
+    ctx.Response.Headers.CacheControl = "no-store";
+    ctx.Response.Headers["Referrer-Policy"] = "no-referrer";
+    await next();
 });
+app.UseAuthentication();
+app.UseAuthorization();
+
+var stateCookieName = app.Environment.IsDevelopment() ? "TrainerApp.OAuthState" : "__Host-TrainerApp.OAuthState";
+CookieOptions BrowserCookie(HttpContext ctx, TimeSpan lifetime) => new()
+{
+    Path = "/",
+    HttpOnly = true,
+    Secure = !app.Environment.IsDevelopment() || ctx.Request.IsHttps,
+    SameSite = SameSiteMode.Lax,
+    MaxAge = lifetime
+};
 
 app.MapGet("/strava/login", (HttpContext ctx, StravaService strava) =>
 {
-    var state = Guid.NewGuid().ToString("N");
-    ctx.Response.Cookies.Append("OAuthState", state, OAuthStateCookie());
+    var state = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+    ctx.Response.Cookies.Append(stateCookieName, state, BrowserCookie(ctx, TimeSpan.FromMinutes(10)));
     return Results.Redirect(strava.GetAuthorizationUrl(state));
 });
 
-app.MapGet("/strava/switch", async (HttpContext ctx, StravaService strava, AppDbContext db) =>
+app.MapGet("/strava/callback", async (HttpContext ctx, StravaService strava, StravaLogins logins) =>
 {
-    if (ctx.Request.Cookies.TryGetValue("UserId", out var userIdStr) && int.TryParse(userIdStr, out var userId))
+    var state = ctx.Request.Query["state"].ToString();
+    if (state.Length != 64 || !ctx.Request.Cookies.TryGetValue(stateCookieName, out var savedState) || savedState != state)
+        return Results.LocalRedirect("/?error=invalid_state");
+    ctx.Response.Cookies.Delete(stateCookieName, BrowserCookie(ctx, TimeSpan.Zero));
+    var code = ctx.Request.Query["code"].ToString();
+    if (string.IsNullOrWhiteSpace(code) || ctx.Request.Query.ContainsKey("error"))
+        return Results.LocalRedirect("/?error=no_code");
+    try
     {
-        var user = await db.Users.FindAsync(userId);
-        if (user != null) await strava.DeauthorizeAsync(user.AccessToken);
+        var login = await strava.SignInAsync(code, ctx.RequestAborted);
+        logins.End(ctx.User);
+        await ctx.SignInAsync(login.Principal(), new AuthenticationProperties { IsPersistent = true, ExpiresUtc = login.ExpiresAt });
+        return Results.LocalRedirect("/");
     }
-    ctx.Response.Cookies.Delete("UserId");
-    var state = Guid.NewGuid().ToString("N");
-    ctx.Response.Cookies.Append("OAuthState", state, OAuthStateCookie());
-    return Results.Redirect(strava.GetAuthorizationUrl(state));
-});
-
-app.MapGet("/strava/logout", async (HttpContext ctx, StravaService strava, AppDbContext db) =>
-{
-    if (ctx.Request.Cookies.TryGetValue("UserId", out var userIdStr) && int.TryParse(userIdStr, out var userId))
+    catch (StravaException e)
     {
-        var user = await db.Users.FindAsync(userId);
-        if (user != null) await strava.DeauthorizeAsync(user.AccessToken);
+        return Results.LocalRedirect(e.Failure == StravaFailure.RateLimited ? "/?error=rate_limited" : "/?error=auth_failed");
     }
-    ctx.Response.Cookies.Delete("UserId");
-    return Results.Redirect("/");
 });
 
 app.MapGet("/set-language/{lang}", (string lang, HttpContext ctx) =>
 {
-    ctx.Response.Cookies.Append("Lang", lang, SecureCookie(365));
-    var referer = ctx.Request.Headers.Referer.ToString();
-    return Results.Redirect(string.IsNullOrEmpty(referer) ? "/" : referer);
+    if (lang is "en" or "hu")
+        ctx.Response.Cookies.Append("Lang", lang, BrowserCookie(ctx, TimeSpan.FromDays(365)));
+    var path = ctx.Request.Query["returnUrl"].ToString();
+    return Results.LocalRedirect(path is "/goals" or "/activities" or "/plan" or "/account" ? path : "/");
 });
 
-app.MapBlazorHub();
+app.MapRazorPages();
+app.MapBlazorHub(options => options.CloseOnAuthenticationExpiration = true);
 app.MapFallbackToPage("/_Host");
-
 app.Run();
