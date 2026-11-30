@@ -71,6 +71,20 @@ public static class RaceAdvisor
             (_, >= 70) => (75, 180), _ => (0, 135)
         };
 
+    // The most the calendar can use: fixed sessions plus each race sport's progression cap (usual load +65 %),
+    // never below what the required long rehearsal needs (long session ≤ 60 % of the race-sport minutes)
+    // or what race week needs (the race plus the fixed sessions before it).
+    public static int? SuggestedBudget(SchedulePreferences p, IEnumerable<Goal> goals)
+    {
+        var timed = goals.Where(g => g.WeeklyMinutes.HasValue).ToList();
+        if (timed.Count == 0) return null;
+        var growth = timed.GroupBy(g => g.SportType)
+            .Sum(s => s.Max(g => Math.Max(g.WeeklyMinutes!.Value * 1.65, LongRange(g).MinimumRehearsal / .6)));
+        var total = Math.Max(p.CrossTraining.Sum(s => s.Minutes) + growth, timed.Max(RaceWeekMinutes));
+        return Math.Clamp((int)Math.Ceiling(total / 15) * 15, 15, 3600);
+        double RaceWeekMinutes(Goal g) => (g.TargetTime?.TotalMinutes ?? 0) + p.CrossTraining.Where(s => s.Day <= EventDay(g)).Sum(s => s.Minutes);
+    }
+
     internal static bool QualityDay(int i, SchedulePreferences p) =>
         Gap(i, p.PreferredLongRunDay) > 1 && !p.CrossTraining.Any(s => s.IsHard && Gap(i, s.Day) <= 1) &&
         !(p.ClubTrainingDay.HasValue && p.ClubTrainingType is (WorkoutType.Intervals or WorkoutType.Tempo) && i != p.ClubTrainingDay) &&
@@ -141,8 +155,11 @@ public static class RaceAdvisor
                 "Nem marad elég heti alkalom vagy perc a hosszú és a rögzített edzésekre. Módosítsd a beosztást."));
         var eventWeekSlots = p.CrossTraining.Where(s => s.Day <= eventDay && RaceCalendar.Monday(g.EventDate).AddDays(s.Day) >= today).ToArray();
         if (g.TargetTime?.TotalMinutes + eventWeekSlots.Sum(s => s.Minutes) > p.MaxMinutesPerWeek || eventWeekSlots.Length >= p.MaxSessionsPerWeek)
-            return Stop(T("The event and reserved sessions exceed the race-week limit. Adjust the weekly limit or event selection.",
-                "A verseny és a rögzített edzések túllépik a versenyheti keretet. Módosíts a heti kereten vagy a versenyválasztáson."));
+        {
+            var need = (int)Math.Ceiling((g.TargetTime?.TotalMinutes ?? 0) + eventWeekSlots.Sum(s => s.Minutes));
+            return Stop(T($"Race week needs {need} min (the race plus {eventWeekSlots.Sum(s => s.Minutes)} min of fixed sessions) and {eventWeekSlots.Length + 1} sessions. Raise the weekly limits or remove a fixed session.",
+                $"A versenyhétre {need} perc kell (a verseny és {eventWeekSlots.Sum(s => s.Minutes)} perc fix alkalom), valamint {eventWeekSlots.Length + 1} alkalom. Emeld a heti keretet, vagy vegyél ki egy fix alkalmat."));
+        }
         var (minimum, _) = LongRange(g);
         var far = g.LongestKm is { } longestKm ? longestKm < g.TargetDistanceKm / 2 : g.LongestMinutes < (run ? 75 : 90);
         int loadingWeeks = Math.Max(0, (days - RaceCalendar.TaperDays(g)) / 7);

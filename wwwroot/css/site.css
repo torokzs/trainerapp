@@ -429,9 +429,9 @@ a, .btn-link {
 .intensity-split p { font-size: .87rem; margin: .4rem 0 .9rem; display: flex; flex-wrap: wrap; align-items: center; gap: .2rem .45rem; }
 .intensity-split small { color: var(--diary-muted); flex-basis: 100%; }
 .strava-history .key { display: inline-block; width: .7rem; height: .7rem; border-radius: 2px; vertical-align: -.05em; }
-:is(.intensity-bar, .strava-history) .easy { background: var(--easy); }
-:is(.intensity-bar, .strava-history) .moderate { background: var(--moderate); }
-:is(.intensity-bar, .strava-history) .hard { background: var(--hard); }
+.intensity-bar .easy, .strava-history .key.easy { background: var(--easy); }
+.intensity-bar .moderate, .strava-history .key.moderate { background: var(--moderate); }
+.intensity-bar .hard, .strava-history .key.hard { background: var(--hard); }
 .history-chart { margin: .4rem 0 .6rem; }
 .history-chart figcaption { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .3rem; font-size: .85rem; color: var(--diary-muted); }
 .history-chart .legend { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .2rem .45rem; }
@@ -455,10 +455,13 @@ a, .btn-link {
 .routine-list li:last-child { border-bottom: 0; }
 .routine-day { font-weight: 700; color: var(--diary-teal); }
 .routine-list small { display: block; color: var(--diary-muted); font-size: .82rem; }
-.effort { font-weight: 650; }
-.effort.hard { color: var(--hard); }
-.effort.moderate { color: #8a5f12; }
-.effort.easy { color: #2f6f58; }
+.effort { display: inline-block; white-space: nowrap; font-size: .82rem; font-weight: 650; line-height: 1.45; padding: 0 .45rem; border-radius: 1rem; }
+.effort.hard { color: #8a2c12; background: #fbe3da; }
+.effort.moderate { color: #74500d; background: #f7ebcf; }
+.effort.easy { color: #235a46; background: #dff0e7; }
+.budget-suggestion { display: block; margin-top: .3rem; font-size: .85rem; color: var(--diary-muted); }
+.budget-suggestion b { color: var(--diary-ink); }
+.budget-suggestion .btn-link { padding: 0; vertical-align: baseline; }
 .strava-gap { font-size: .87rem; color: #794d28; background: #f8efe3; padding: .5rem .7rem; }
 .strava-baseline { background: var(--diary-mint); border-color: transparent; padding-block: .7rem; }
 .strava-baseline p { margin: .2rem 0 0; }

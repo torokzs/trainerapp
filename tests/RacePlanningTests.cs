@@ -109,6 +109,25 @@ public class RacePlanningTests
     }
 
     [Fact]
+    public void SuggestedBudgetLeavesRoomForGrowthAndTheLongRehearsal()
+    {
+        var goal = Event(); goal.EventDate = Start.AddDays(130); // Sunday
+        var prefs = new SchedulePreferences { MaxSessionsPerWeek = 6, PreferredLongRunDay = 4 };
+        RaceAdvisor.PlaceRoutines(prefs, History().Routines, [goal]);
+        Assert.Equal(510, RaceAdvisor.SuggestedBudget(prefs, [goal])); // 130 fixed + 225 × 1.65, rounded up to 15
+        goal.WeeklyMinutes = 60;
+        prefs.MaxMinutesPerWeek = RaceAdvisor.SuggestedBudget(prefs, [goal]);
+        Assert.Equal(330, prefs.MaxMinutesPerWeek); // the marathon's 120-min rehearsal needs 200 race minutes
+        Assert.NotNull(RaceAdvisor.Assess(goal, prefs, Start, true).Method);
+        goal.TargetTime = TimeSpan.FromMinutes(255);
+        prefs.MaxMinutesPerWeek = RaceAdvisor.SuggestedBudget(prefs, [goal]);
+        Assert.Equal(390, prefs.MaxMinutesPerWeek); // race week: the 255-min race plus 130 min of fixed sessions
+        Assert.NotNull(RaceAdvisor.Assess(goal, prefs, Start, true).Method);
+        goal.WeeklyMinutes = null;
+        Assert.Null(RaceAdvisor.SuggestedBudget(prefs, [goal]));
+    }
+
+    [Fact]
     public void MissingHistoryOrShortRunwayDoesNotProduceCalendar()
     {
         var g=Event();g.WeeklyMinutes=null;

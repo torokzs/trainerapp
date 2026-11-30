@@ -114,7 +114,7 @@ else
             @foreach (var g in goals)
             {
                 <div class="border-bottom py-2 d-flex flex-wrap align-items-center gap-2">
-                    <label class="flex-grow-1"><input type="checkbox" checked="@selected.Contains(g.Id)" @onchange="() => Select(g.Id)" /> <strong>@g.Name</strong> · @L[g.SportType==SportType.Run?"Running":"Cycling"] · @g.TargetDistanceKm km · @g.EventDate.ToString("yyyy-MM-dd")</label>
+                    <label class="flex-grow-1"><input type="checkbox" checked="@selected.Contains(g.Id)" @onchange="() => Select(g.Id)" /> <strong>@g.Name</strong> · @GoalFacts(g)</label>
                     <button class="btn btn-outline-secondary" @onclick="() => Edit(g.Id)">@L["Edit"]</button>
                     <button class="btn btn-outline-danger" @onclick="() => deleteId=g.Id">@L["Delete"]</button>
                 </div>
@@ -126,8 +126,25 @@ else
             <button type="button" class="btn btn-link" @onclick="NewGoal">+ @L["NewGoal"]</button>
             <fieldset><legend>@T("Which days can you train?", "Mikor fér bele az edzés?")</legend>
                 <p>@T("Required: choose your weekly limits, available days and long day. The limits are ceilings, not targets you must reach.", "Kötelező: heti időkeret, alkalmak száma, elérhető napok és a hosszú edzés napja. A keret felső határ, nem kötelezően teljesítendő cél.")</p>
-                <label>@T("Weekly minutes for all sports, including fixed classes and games","Heti perckeret minden sportra, a fix órákkal és meccsekkel együtt") <input class="form-control" type="number" min="15" max="3600" @bind="prefs.MaxMinutesPerWeek" />
-                    @if (StravaTotal is int total) { <small>@T($"Strava, last 4 weeks: {total} min/week across all sports. This is a ceiling, not a target.", $"Strava, utolsó 4 hét: heti {total} perc minden sportban. Ez felső határ, nem teljesítendő cél.")</small> }</label>
+                <label>@T("Weekly minutes for all sports, including fixed classes and games (required)","Heti perckeret minden sportra, a fix órákkal és meccsekkel együtt (kötelező)") <input class="form-control" type="number" min="15" max="3600" @bind="prefs.MaxMinutesPerWeek" />
+                    @if (StravaTotal is int total) { <small>@T($"Strava, last 4 weeks: {total} min/week across all sports. This is a ceiling, not a target.", $"Strava, utolsó 4 hét: heti {total} perc minden sportban. Ez felső határ, nem teljesítendő cél.")</small> }
+                    @if (SuggestedBudget is int suggested)
+                    {
+                        var fixedMinutes=prefs.CrossTraining.Sum(s=>s.Minutes);
+                        <span class="budget-suggestion">
+                            @if (prefs.MaxMinutesPerWeek==suggested)
+                            {
+                                @T("Suggested ceiling, edit freely: ","Javasolt felső határ, nyugodtan átírhatod: ")
+                            }
+                            else
+                            {
+                                <button type="button" class="btn btn-link" @onclick="() => prefs.MaxMinutesPerWeek=suggested">@T($"Use the suggested {suggested} min",$"Legyen a javasolt {suggested} perc")</button>
+                                @(" · ")
+                            }
+                            @if (fixedMinutes>0) { <b>@fixedMinutes @T("min","perc")</b> @T(" fixed sessions + "," fix alkalom + ") }
+                            <b>@(suggested-fixedMinutes) @T("min","perc")</b> @T(" for race training at the peak. Your usual load can grow by up to about 65% by the peak week; the long session and race week (race plus fixed sessions) must fit too."," versenyedzés a csúcshéten. A mostani terhelésed a csúcshétig legfeljebb kb. 65%-kal nőhet; a hosszú edzésnek és a versenyhétnek (verseny + fix alkalmak) is bele kell férnie.")
+                        </span>
+                    }</label>
                 @if (Budget is (int raceMinutes, int raceSessions))
                 {
                     <p class="budget-left">@T("Left for race training after fixed sessions:", "A fix alkalmak után a versenysportra marad:") <b>@raceMinutes @T("min","perc")</b> · <b>@raceSessions @T("sessions/week","alkalom/hét")</b></p>
@@ -181,7 +198,7 @@ else
                     @if (routineMessage != null) { <p role="status">@routineMessage</p> }
                 </section>
             }
-            <CrossTrainingEditor Slots="prefs.CrossTraining" Entries="crossEntries" />
+            <CrossTrainingEditor Slots="prefs.CrossTraining" Entries="crossEntries" Changed="() => routineMessage=null" />
             <button type="button" class="diary-button" disabled="@(busy || selected.Count==0)" @onclick="ReviewAsync">@T("Review strategy and weekly load", "Módszer és heti terhelés áttekintése") →</button>
             }
             else
@@ -288,6 +305,7 @@ else
         // The saved schedule must be loaded before routines are placed into it.
         try { await ready; } catch(Exception) { return; }
         ApplyStrava();
+        PrefillBudget();
         StateHasChanged();
     }
     public void Dispose(){ lifetime.Cancel(); lifetime.Dispose(); }
@@ -302,6 +320,14 @@ else
     };
     static int SessionsOf(DisciplineHistory d) => Math.Clamp((int)Math.Round(d.SessionsPerWeek), 1, 14);
     int? StravaTotal => strava is { Activities: > 0 } h ? h.Run.MinutesPerWeek + h.Ride.MinutesPerWeek + h.OtherMinutesPerWeek : null;
+    int? SuggestedBudget => RaceAdvisor.SuggestedBudget(prefs, SelectedGoals);
+    void PrefillBudget(){ prefs.MaxMinutesPerWeek ??= SuggestedBudget; }
+    string GoalFacts(Goal g)
+    {
+        var sport=L[g.SportType==SportType.Run?"Running":"Cycling"];
+        var date=g.EventDate.ToString("yyyy-MM-dd");
+        return g.Name==$"{sport} · {g.TargetDistanceKm:g} km" ? date : $"{sport} · {g.TargetDistanceKm:g} km · {date}";
+    }
     (int, int)? Budget => prefs.MaxMinutesPerWeek is int && SelectedGoals.FirstOrDefault(g => g.UsualSessions.HasValue) is { } g
         ? (RaceAdvisor.RaceMinutes(prefs), RaceAdvisor.Slots(g, prefs)) : null;
     int? StravaMinutes(Goal g) => strava?.For(g.SportType) is { Sessions: > 0 } d ? d.MinutesPerWeek : null;
@@ -392,7 +418,7 @@ else
         }
         if(goals.Count==0) NewGoal();
     }
-    void Select(int id){ if(!selected.Remove(id)) selected.Add(id); prefs.OtherSportMinutesPerWeek=null; replaceLegacy=false; PlaceRoutines(); PrefillOther(); }
+    void Select(int id){ if(!selected.Remove(id)) selected.Add(id); prefs.OtherSportMinutesPerWeek=null; replaceLegacy=false; PlaceRoutines(); PrefillOther(); PrefillBudget(); }
     void MoveTo(int next){step=next;error=notice=null; if(next==2) Prefill();}
     void NewGoal(){form=new Goal {TargetDistanceKm=10,EventDate=DateTime.Today.AddMonths(3)}; objective="finish"; timeMinutes=null; ForgetPrefill(); MoveTo(1);}
     void SetPace(ChangeEventArgs args)
@@ -431,7 +457,7 @@ else
             g.TargetTime=objective=="time"?TimeSpan.FromMinutes(timeMinutes!.Value):null;g.ElevationGainMeters=form.ElevationGainMeters;
             g.WeeklyMinutes=form.WeeklyMinutes;g.LongestMinutes=form.LongestMinutes;g.LongestKm=form.LongestKm;
             g.UsualSessions=form.UsualSessions;g.BaseWeeks=form.BaseWeeks;g.RecentResultMinutes=objective=="time"?form.RecentResultMinutes:null;g.UpdatedAt=DateTime.UtcNow;
-            await db.SaveChangesAsync(); selected.Add(g.Id); form=null; ForgetPrefill(); MoveTo(3); await Load(); PlaceRoutines(); PrefillOther();
+            await db.SaveChangesAsync(); selected.Add(g.Id); form=null; ForgetPrefill(); MoveTo(3); await Load(); PlaceRoutines(); PrefillOther(); PrefillBudget();
             notice=T("Event saved.","Esemény mentve.");
         } catch(DbUpdateException ex){Log.LogError(ex,"Could not save event"); error=T("The event could not be saved.","Az eseményt nem sikerült menteni.");}
         finally{busy=false;}
@@ -447,6 +473,9 @@ else
         if(busy || selected.Count==0 || Session.CurrentUserId is not int uid) return;
         error=notice=null;
         if(prefs.OtherSportMinutesPerWeek is <0 or >3600) { error=T("Check the other sport's weekly minutes (0–3600).","Ellenőrizd a másik sportág heti perceit (0–3600).");return; }
+        if(prefs.MaxMinutesPerWeek is null or <15 or >3600) { error=T("Enter the weekly minutes for all sports (15–3600); it's required.","Add meg a heti perckeretet minden sportra (15–3600) — ez kötelező.");return; }
+        if(prefs.MaxSessionsPerWeek is <1 or >7) { error=T("Enter the weekly number of sessions (1–7).","Add meg a heti alkalmak számát (1–7).");return; }
+        if(prefs.AvailableDays is { Length: 7 } days && prefs.PreferredLongRunDay is >=0 and <=6 && !days[prefs.PreferredLongRunDay]) { error=T("Tick the long session's day as an available day, or choose another long day.","A hosszú edzés napját jelöld be elérhető napnak, vagy válassz másik hosszú napot.");return; }
         foreach(var g in SelectedGoals)
         {
             var advice=RaceAdvisor.Assess(g,prefs,DateTime.Today,Hu);

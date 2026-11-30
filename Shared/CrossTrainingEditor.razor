@@ -11,7 +11,7 @@
             @foreach(var slot in Slots.OrderBy(s=>s.Day))
             {
                 <li><span><b>@Day(slot.Day) · @Sport(slot.Sport)</b> · @Facts(slot.Minutes,slot.Effort)</span>
-                    <button class="btn btn-link" @onclick="() => Slots.Remove(slot)">@L["Delete"]</button></li>
+                    <button class="btn btn-link" @onclick="() => RemoveSlot(slot)">@L["Delete"]</button></li>
             }
         </ul>
     }
@@ -37,10 +37,14 @@
     @if (Entries.Count>0)
     {
         <p>@T("Your diary and Strava sessions · last 8 weeks", "Edzésnapló és Strava-alkalmak · utolsó 8 hét")</p>
-        <ul class="cross-list">@foreach(var entry in Entries.OrderByDescending(e=>e.Date))
+        <ul class="cross-list">@foreach(var entry in Entries.OrderByDescending(e=>e.Date).Take(allEntries ? int.MaxValue : ShortList))
         {
             <li><span>@Iso(entry.Date) · @Sport(entry.Sport) · @Facts(entry.Minutes,entry.Effort)</span><button class="btn btn-link" disabled="@busy" @onclick="() => Remove(entry)">@L["Delete"]</button></li>
         }</ul>
+        @if (Entries.Count>ShortList)
+        {
+            <button type="button" class="btn btn-link" aria-expanded="@(allEntries ? "true" : "false")" @onclick="() => allEntries=!allEntries">@(allEntries ? T("Show fewer","Kevesebb mutatása") : T($"Show all {Entries.Count}",$"Mind a {Entries.Count} mutatása"))</button>
+        }
         <p>@T("Two consecutive weeks on the same weekday can suggest a routine. Nothing is scheduled until you confirm it.", "Két egymást követő héten azonos napon végzett edzés már utalhat heti rutinra. Csak azt tervezzük be, amit jóváhagysz.")</p>
         <div class="wizard-actions"><button class="diary-button secondary" disabled="@(busy || Entries.Count<2)" @onclick="Local">@T("Find weekly patterns locally","Ismétlődések keresése helyben")</button>
             @if (Planner.CoachAvailable)
@@ -60,8 +64,10 @@
 @code {
     [Parameter, EditorRequired] public List<CrossTrainingSlot> Slots { get; set; } = [];
     [Parameter, EditorRequired] public List<CrossTrainingEntry> Entries { get; set; } = [];
+    [Parameter] public EventCallback Changed { get; set; }
+    const int ShortList=5;
     readonly CancellationTokenSource lifetime=new();
-    bool past,busy;
+    bool past,busy,allEntries;
     CrossSport sport;
     int day;
     int? minutes, effort;
@@ -73,20 +79,22 @@
     string Sport(CrossSport s)=>CrossTrainingPatterns.Name(s,L.CurrentLanguage=="hu");
     string Facts(int m,int e)=>$"{m} {T("min","perc")} · {e}/10";
     static string Iso(DateTime d)=>d.ToString("yyyy-MM-dd");
-    void Add()
+    async Task Add()
     {
         var entry=new CrossTrainingEntry(past?date:DateTime.Today,sport,minutes??0,effort??0);
         if(!CrossTrainingPatterns.Valid(entry,DateTime.Today)){message=T("Use a date in the past 8 weeks, 5–480 minutes and effort 1–10.","Az utolsó 8 hétből válassz dátumot, 5–480 percet és 1–10 erőfeszítést.");return;}
-        if(!past){Confirm(new(day,sport,entry.Minutes,entry.Effort));return;}
+        if(!past){await Confirm(new(day,sport,entry.Minutes,entry.Effort));return;}
         if(Entries.Count>=CrossTrainingPatterns.MaxEntries || Entries.Any(e=>e.Sport==sport && e.Date==date))
         {message=T("Duplicate entry or diary limit reached (32).","Ez az alkalom már szerepel, vagy elérted a 32 bejegyzéses határt.");return;}
         Entries.Add(entry);suggestions.Clear();message=T("Entry added.","Alkalom hozzáadva.");
     }
     void Remove(CrossTrainingEntry e){Entries.Remove(e); suggestions.Clear();message=null;}
-    void Confirm(CrossTrainingSlot slot)
+    Task RemoveSlot(CrossTrainingSlot slot){Slots.Remove(slot);return Changed.InvokeAsync();}
+    Task Confirm(CrossTrainingSlot slot)
     {
-        if(Slots.Any(s=>s.Day==slot.Day)){message=T("This weekday is reserved. Remove the existing entry to change it.","Ez a nap már foglalt. A módosításhoz töröld az előző alkalmat.");return;}
+        if(Slots.Any(s=>s.Day==slot.Day)){message=T("This weekday is reserved. Remove the existing entry to change it.","Ez a nap már foglalt. A módosításhoz töröld az előző alkalmat.");return Task.CompletedTask;}
         Slots.Add(slot);suggestions.Remove(slot);message=T("Added to the weekly schedule.","Hozzáadva a heti tervhez.");
+        return Changed.InvokeAsync();
     }
     void Show(IEnumerable<CrossTrainingSlot> slots)
     {
