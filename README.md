@@ -29,6 +29,17 @@ dotnet test tests/TrainerApp.Tests.csproj
 
 For the optional coach, set `AzureOpenAI:Endpoint`, `AzureOpenAI:DeploymentName` (the **deployment** name, not a model family) and `AzureOpenAI:ApiKey` using user secrets or Key Vault. Hosting remains Blazor Server, .NET 9, SQLite and Azure App Service. The existing Bicep template in `infra` provisions its own deployment; don't redeploy it to select an already provisioned coach. Set the existing app's configuration/Key Vault reference deliberately when ready.
 
+## Deploy to the dev App Service
+
+`tools/deploy-dev.ps1` ships the committed code to the existing `ta-dev-api52kum` app in `rg-trainerapp-dev` without redeploying the Bicep template. It needs PowerShell 7.4+, Azure CLI, the .NET 9 SDK and a clean working tree.
+
+```powershell
+./tools/deploy-dev.ps1 -Tenant <tenant-id>   # -Dotnet <path> if dotnet is not the .NET 9 SDK; -UseDeviceCode in a headless shell
+./tools/deploy-dev.ps1 -SmokeTestOnly
+```
+
+It runs the tests, publishes a Release build and signs in with a throwaway Azure CLI profile that is signed out and deleted afterwards. It stops unless the database lives under `/home` outside `wwwroot`, copies it through Kudu to `<database>.bak-<timestamp>` next to it, zip-deploys, then checks the public pages and the Strava redirect. The restart signs everyone out. The backup holds the same personal and legacy Strava data as the database: keep it restricted, delete it when it is no longer needed and include it in the [legacy data review](docs/strava-retention.md). `-SkipBackup` deploys without a copy.
+
 ## Foundry comparison
 
 The [live pilot and paired controls (HU)](docs/foundry-osszevetes.md) used synthetic profiles only. Astra met every mandatory check on 6/6 first-week cases, the router on 5/6. The router was faster; labelling *usual workload* separately from *available time* resolved its observed error. This was not a clinical trial or a full-season model evaluation. No production model was switched.
