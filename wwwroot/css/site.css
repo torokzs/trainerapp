@@ -352,9 +352,137 @@ a, .btn-link {
         border: 1px solid var(--diary-rule);
         background: white;
     }
+
     .agenda-day { display: block; min-height: 15rem; padding: .8rem .65rem; border-block-end: 0; }
     .agenda-day + .agenda-day { border-inline-start: 1px solid var(--diary-rule); }
     .agenda-day h3 { min-height: 5rem; border-block-end: 1px solid var(--diary-rule); margin-bottom: .8rem; }
     .current-day { background: #edf4ee; }
     .agenda-session + .agenda-session { margin-top: .85rem; }
+}
+
+.planner-page { max-width: 60rem; }
+.planner-heading h1 { max-width: 24ch; margin-bottom: 1.4rem; }
+.planning-steps { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); padding: 0; list-style: none; margin: 0 0 1.8rem; }
+.planning-steps li { border-top: 3px solid var(--diary-rule); color: var(--diary-muted); padding: .6rem .25rem .4rem 0; }
+.planning-steps b { font-size: .8rem; margin-inline-end: .4rem; font-variant-numeric: tabular-nums; }
+.planning-steps .current { border-color: var(--diary-teal); color: var(--diary-ink); font-weight: 750; }
+.planning-steps .past { border-color: #7aa594; }
+.planner-sheet fieldset { border: 0; border-top: 1px solid var(--diary-rule); padding: 1rem 0; background: transparent; }
+.planner-sheet legend { padding: 0 .6rem 0 0; font-size: clamp(1.35rem, 3cqi, 2rem); letter-spacing: -.025em; }
+.planner-sheet small, .cross-fields small { display: block; font-size: .87rem; font-weight: 400; color: var(--diary-muted); margin: .25rem 0; }
+.planner-sheet summary, .week-breakdown summary, .month-picker summary { cursor: pointer; min-height: 44px; padding-block: .6rem; font-weight: 650; color: var(--diary-teal); }
+.planner-sheet .field-extras { grid-column: 1 / -1; margin-block: .5rem 1rem; width: 100%; max-width: none; }
+.field-extras label { display: block; padding-block: .45rem; }
+.wizard-actions, .cross-list li { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; margin-block: .75rem; }
+.strategy, .cycle-overview, .connection-receipt { padding: clamp(.85rem, 3cqi, 1.6rem); margin-block: 1rem; border: 1px solid var(--diary-rule); background: white; }
+.strategy > h3, .cycle-header h2 { font-size: clamp(1.4rem,3cqi,2rem); margin: 0 0 .5rem; }
+.strategy > label { display: block; font-weight: 650; max-width: 38rem; }
+.strategy > strong { color: var(--diary-teal); }
+.strategy > details, .season-profile details, .week-breakdown p { max-width: none; }
+.chosen-reason, .coach-choice { padding: 1rem; margin-top: 1rem; background: var(--diary-mint); }
+.cycle-header, .season-caption, .connection-receipt { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: .4rem 1rem; }
+.cycle-header p { color: var(--diary-muted); margin: 0 0 .2rem; }
+.cycle-header strong { color: var(--diary-teal); }
+.season-profile { border-block: 1px solid var(--diary-rule); padding: 1rem 0 .25rem; margin: .8rem 0; font-variant-numeric: tabular-nums; }
+.season-caption h3, .coach-readout h3, .connection-receipt h2 { font-size: 1.15rem; font-weight: 700; margin: 0; }
+.season-caption span, .chart-axis, .season-facts dt, .week-breakdown small { color: var(--diary-muted); font-size: .85rem; }
+.load-chart { display: flex; align-items: stretch; height: 6rem; margin-top: 1rem; gap: 1px; border-bottom: 1px solid #72857d; background: repeating-linear-gradient(to top,transparent 0,transparent calc(50% - 1px),#e2e8e4 calc(50% - 1px),#e2e8e4 50%); }
+.load-slot { flex: 1; min-width: 0; border: 0; padding: 0; display: flex; align-items: end; background: none; }
+.load-slot i { display: block; background: #527d72; width: 100%; }
+.load-slot.build i { background: #28715f; }
+.load-slot.peak i { background: #164b40; }
+.load-slot:is(.recovery,.taper) i { background: #94aea3; }
+.load-slot.race i { background: #a5532a; }
+.load-slot:is(:hover,:focus-visible) i { background: #9c511b; }
+.chart-axis { display: flex; justify-content: space-between; margin-block: .2rem .8rem; }
+.season-facts { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: .5rem; margin: .4rem 0; }
+.season-facts dt { font-weight: 450; }
+.season-facts dd { font-size: clamp(1rem, 3cqi, 1.65rem); font-weight: 680; margin-bottom: .35rem; }
+.week-breakdown ol, .cross-list { padding: 0; list-style: none; }
+.week-breakdown li { display: grid; align-items: center; grid-template-columns: minmax(0,1.3fr) repeat(2,minmax(0,1fr)) auto; gap: .3rem; padding: .55rem 0; border-top: 1px solid var(--diary-rule); }
+.week-breakdown small { display: block; }
+.week-breakdown button { background: white; border: 1px solid var(--diary-rule); border-radius: .25rem; min-width: 44px; min-height: 44px; color: var(--diary-teal); }
+.coach-readout { display: grid; gap: .8rem 1.5rem; margin-block: 1rem 0; }
+.coach-readout p { white-space: pre-line; max-width: 68ch; margin: .35rem 0 0; }
+.coach-readout > :last-child { background: #f5f2e9; padding: .8rem 1rem; }
+.month-picker label { display: block; max-width: 18rem; }
+.cross-list li { justify-content: space-between; border-bottom: 1px solid var(--diary-rule); }
+.cross-session .session-kind { color: #794d28; }
+.connection-receipt { background: var(--diary-mint); }
+.connection-receipt p { margin: .3rem 0; }
+
+.strava-history, .strava-baseline { --run: #15584d; --ride: #6f9b8c; --other: #c2843f; --easy: #8fb7a4; --moderate: #d8a24a; --hard: #a5532a;
+    border: 1px solid var(--diary-rule); background: white; padding: clamp(.85rem, 3cqi, 1.4rem); margin-block: .5rem 1.25rem; font-variant-numeric: tabular-nums; }
+.strava-mark { display: inline-block; font-size: .75rem; font-weight: 750; letter-spacing: .06em; text-transform: uppercase; color: #b8461b; }
+.strava-history-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: end; gap: .3rem 1.5rem; border-bottom: 1px solid var(--diary-rule); padding-bottom: .7rem; }
+.strava-history-head h3 { font-size: 1.15rem; font-weight: 650; margin: .1rem 0 0; }
+.strava-history-head h3 b { font-size: clamp(1.8rem, 6cqi, 2.6rem); font-weight: 750; letter-spacing: -.03em; margin-inline-end: .25rem; color: var(--diary-teal); }
+.strava-history-head p { margin: 0; max-width: 34ch; color: var(--diary-muted); font-size: .87rem; }
+.strava-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .2rem 1rem; margin: .9rem 0 .4rem; }
+.strava-facts dt { color: var(--diary-muted); font-size: .8rem; font-weight: 450; }
+.strava-facts dd { font-size: 1.35rem; font-weight: 700; margin: 0 0 .4rem; }
+.strava-facts dd small { font-size: .8rem; font-weight: 450; color: var(--diary-muted); }
+.strava-facts dd.up { color: #1d6b45; }
+.strava-facts dd.down { color: #9c511b; }
+.intensity-bar { display: flex; height: .7rem; border-radius: 1rem; overflow: hidden; background: var(--diary-mint); }
+.intensity-bar i { display: block; }
+.intensity-split p { font-size: .87rem; margin: .4rem 0 .9rem; display: flex; flex-wrap: wrap; align-items: center; gap: .2rem .45rem; }
+.intensity-split small { color: var(--diary-muted); flex-basis: 100%; }
+.strava-history .key { display: inline-block; width: .7rem; height: .7rem; border-radius: 2px; vertical-align: -.05em; }
+:is(.intensity-bar, .strava-history) .easy { background: var(--easy); }
+:is(.intensity-bar, .strava-history) .moderate { background: var(--moderate); }
+:is(.intensity-bar, .strava-history) .hard { background: var(--hard); }
+.history-chart { margin: .4rem 0 .6rem; }
+.history-chart figcaption { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .3rem; font-size: .85rem; color: var(--diary-muted); }
+.history-chart .legend { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .2rem .45rem; }
+.history-bars { display: grid; grid-template-columns: repeat(13, minmax(0, 1fr)); align-items: end; gap: 3px; height: 5.5rem; margin-top: .5rem; border-bottom: 1px solid #72857d; }
+.history-bars > span { display: flex; flex-direction: column; justify-content: end; height: 100%; }
+.history-bars > span:last-child { opacity: .55; }
+.history-bars i, .strava-history .key.run, .strava-history .key.ride, .strava-history .key.other { display: block; }
+.history-bars .run, .strava-history .key.run { background: var(--run); }
+.history-bars .ride, .strava-history .key.ride { background: var(--ride); }
+.history-bars .other, .strava-history .key.other { background: var(--other); }
+.sport-mix { display: flex; flex-wrap: wrap; gap: .4rem; padding: 0; margin: .5rem 0; list-style: none; }
+.sport-mix li { --dot: var(--other); border: 1px solid var(--diary-rule); border-radius: 1rem; padding: .3rem .7rem; font-size: .87rem; background: var(--diary-paper); }
+.sport-mix li::before { content: ""; display: inline-block; width: .55rem; height: .55rem; border-radius: 50%; background: var(--dot); margin-inline-end: .35rem; }
+.sport-mix li.run { --dot: var(--run); }
+.sport-mix li.ride { --dot: var(--ride); }
+.sport-mix small { color: var(--diary-muted); }
+.routine-list { border-top: 1px solid var(--diary-rule); margin-top: .8rem; padding-top: .6rem; }
+.routine-list h4 { font-size: 1rem; font-weight: 700; margin: 0 0 .3rem; }
+.routine-list ul { list-style: none; padding: 0; margin: 0; }
+.routine-list li { display: grid; grid-template-columns: 5.5rem minmax(0, 1fr); gap: .6rem; padding: .45rem 0; border-bottom: 1px dashed var(--diary-rule); }
+.routine-list li:last-child { border-bottom: 0; }
+.routine-day { font-weight: 700; color: var(--diary-teal); }
+.routine-list small { display: block; color: var(--diary-muted); font-size: .82rem; }
+.effort { font-weight: 650; }
+.effort.hard { color: var(--hard); }
+.effort.moderate { color: #8a5f12; }
+.effort.easy { color: #2f6f58; }
+.strava-gap { font-size: .87rem; color: #794d28; background: #f8efe3; padding: .5rem .7rem; }
+.strava-baseline { background: var(--diary-mint); border-color: transparent; padding-block: .7rem; }
+.strava-baseline p { margin: .2rem 0 0; }
+.strava-hint { display: inline-block; margin-top: .25rem; padding: .1rem .45rem; font-size: .8rem; font-weight: 600; color: #8a3a15; background: #fbe9df; border-radius: .2rem; }
+.prefill-badge { display: flex; flex-wrap: wrap; gap: .3rem .6rem; align-items: center; padding: .6rem .8rem; background: #fbe9df; color: #5c2a10; font-size: .9rem; }
+.routine-notice { background: var(--diary-mint); padding: .7rem .9rem; margin-block: .6rem 1rem; }
+.routine-notice strong { color: var(--diary-teal); }
+.routine-notice ul { margin: .3rem 0 0; padding-inline-start: 1.1rem; }
+.budget-left { font-size: .9rem; color: var(--diary-muted); }
+.budget-left b { color: var(--diary-ink); }
+.load-change { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .5rem; margin: .6rem 0; padding: .7rem .8rem; background: #f5f2e9; }
+.load-change dt { font-size: .8rem; font-weight: 450; color: var(--diary-muted); }
+.load-change dd { margin: 0; font-size: 1.2rem; font-weight: 700; }
+.load-change dd small { display: block; font-size: .78rem; font-weight: 500; color: var(--diary-muted); }
+@container (min-width: 40rem) {
+    .strava-facts { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@container (min-width: 48rem) {
+    .coach-readout { grid-template-columns: repeat(2,minmax(0,1fr)); }
+}
+@container (max-width: 28rem) {
+    .planning-steps li { font-size: .83rem; }
+    .planning-steps b { display: block; }
+    .week-breakdown li, .season-facts dt { font-size: .82rem; }
+    .strategy, .cycle-overview { padding: .75rem; }
+    .wizard-actions .diary-button { flex: 1 1 100%; text-align: center; }
 }

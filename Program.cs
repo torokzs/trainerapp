@@ -31,6 +31,12 @@ builder.Services.AddDbContextFactory<AppDbContext>(options =>
     options.UseSqlite(builder.Configuration.GetConnectionString("DefaultConnection")));
 builder.Services.Configure<StravaSettings>(builder.Configuration.GetSection("Strava"));
 builder.Services.Configure<AzureOpenAISettings>(builder.Configuration.GetSection("AzureOpenAI"));
+builder.Services.AddHttpClient<AstraPlanningCoach>(client =>
+    {
+        client.Timeout = TimeSpan.FromSeconds(60);
+        client.MaxResponseContentBufferSize = 128 * 1024;
+    })
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
 builder.Services.AddHttpClient<StravaService>(client =>
     {
         client.Timeout = TimeSpan.FromSeconds(15);
@@ -39,6 +45,8 @@ builder.Services.AddHttpClient<StravaService>(client =>
     .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
 builder.Services.AddSingleton<StravaLogins>();
 builder.Services.AddSingleton<StravaRequestGate>();
+builder.Services.AddMemoryCache();
+builder.Services.AddScoped<StravaHistoryService>();
 builder.Services.AddScoped<TrainingPlanGenerator>();
 builder.Services.AddScoped<UserSessionService>();
 builder.Services.AddScoped<LocalizationService>();
@@ -138,7 +146,7 @@ app.MapGet("/strava/callback", async (HttpContext ctx, StravaService strava, Str
         var login = await strava.SignInAsync(code, ctx.RequestAborted);
         logins.End(ctx.User);
         await ctx.SignInAsync(login.Principal(), new AuthenticationProperties { IsPersistent = true, ExpiresUtc = login.ExpiresAt });
-        return Results.LocalRedirect("/");
+        return Results.LocalRedirect("/?connected=1");
     }
     catch (StravaException e)
     {

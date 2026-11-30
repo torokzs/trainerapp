@@ -8,7 +8,7 @@ namespace TrainerApp.Pages;
 
 [Authorize]
 [ResponseCache(Location = ResponseCacheLocation.None, NoStore = true)]
-public sealed class AccountModel(StravaLogins logins, StravaService strava) : PageModel
+public sealed class AccountModel(StravaLogins logins, StravaService strava, StravaHistoryService history) : PageModel
 {
     public bool Hu => Request.Cookies["Lang"] == "hu";
     public string T(string en, string hu) => Hu ? hu : en;
@@ -21,6 +21,7 @@ public sealed class AccountModel(StravaLogins logins, StravaService strava) : Pa
 
     private async Task<IActionResult> LeaveAsync(string destination)
     {
+        if (logins.Resolve(User) is { } login) history.Forget(login);
         logins.End(User);
         await HttpContext.SignOutAsync();
         return LocalRedirect(destination);
@@ -37,6 +38,7 @@ public sealed class AccountModel(StravaLogins logins, StravaService strava) : Pa
         try
         {
             await strava.RevokeAndDeleteAsync(login, HttpContext.RequestAborted);
+            history.Forget(login);
             return await LeaveAsync("/");
         }
         catch (StravaException e)

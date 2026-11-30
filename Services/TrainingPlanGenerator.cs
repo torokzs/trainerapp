@@ -1,28 +1,25 @@
-using System.ClientModel;
-using System.Text.Json;
-using Azure.AI.OpenAI;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Options;
-using OpenAI.Chat;
 using TrainerApp.Data;
 using TrainerApp.Models;
 
 namespace TrainerApp.Services;
 
-public class TrainingPlanGenerator(IDbContextFactory<AppDbContext> factory, IOptions<AzureOpenAISettings> settings,
-    ILogger<TrainingPlanGenerator> logger)
+public class TrainingPlanGenerator(IDbContextFactory<AppDbContext> factory, AstraPlanningCoach coach)
 {
-    public bool CoachAvailable => Uri.TryCreate(settings.Value.Endpoint, UriKind.Absolute, out var u) &&
-        u.Scheme == "https" && !string.IsNullOrWhiteSpace(settings.Value.DeploymentName) && !string.IsNullOrWhiteSpace(settings.Value.ApiKey);
+    public bool CoachAvailable => coach.IsConfigured;
+
+    public Task<IReadOnlyList<CrossTrainingSlot>> RecognizeCrossTrainingAsync(IReadOnlyList<CrossTrainingEntry> entries, CancellationToken ct) =>
+        coach.RecognizeAsync(entries, ct);
 
     public async Task GenerateAsync(int userId, IReadOnlyCollection<int> ids, SchedulePreferences prefs, string language,
-        bool requestCoach, bool replaceLegacy)
+        bool requestCoach, bool replaceLegacy, StravaHistory? history = null)
     {
         var hu = language == "hu";
         string T(string en, string magyar) => hu ? magyar : en;
         using var db = await factory.CreateDbContextAsync();
-        var all = await db.Goals.Where(g => g.UserId == userId).Include(g => g.TrainingPlan)!.ThenInclude(p => p!.Workouts).ToListAsync();
-        var selected = all.Where(g => ids.Contains(g.Id)).OrderBy(g => g.EventDate).ToList();
+        var all = await db.Goals.Where(g => g.UserId == userId && (g.TrainingPlan == null || g.TrainingPlan.UserId == userId))
+            .Include(g => g.TrainingPlan)!.ThenInclude(p => p!.Workouts).ToListAsync();
+        var selected = all.Where(g => ids.Contains(g.Id)).OrderBy(g => g.EventDate).ThenBy(g => g.Id).ToList();
         if (selected.Count == 0 || selected.Count != ids.Count)
             throw new PlanInputException(T("Select your events again.", "Válaszd ki újra az eseményeidet."));
         if (!replaceLegacy && selected.Any(g => g.TrainingPlan is { ManualBaseline: false }))
@@ -31,6 +28,10 @@ public class TrainingPlanGenerator(IDbContextFactory<AppDbContext> factory, IOpt
         var completed = all.Where(g => g.TrainingPlan is { ManualBaseline: true })
             .SelectMany(g => g.TrainingPlan!.Workouts).Where(w => w.IsCompleted).ToList();
         var schedule = RaceCalendar.Build(selected, prefs, today, hu, completed);
+        prefs.CrossTrainingFrom = prefs.CrossTraining.Count > 0 ? today : null;
+        var retained = completed.Where(w => w.ScheduledDate >= today && ids.Contains(w.TrainingPlan.GoalId))
+            .ToLookup(w => w.TrainingPlan.GoalId);
+        var jointCalendar = schedule.Values.SelectMany(rows => rows).Concat(retained.SelectMany(rows => rows)).ToList();
         foreach (var g in all)
         {
             g.IsActive = ids.Contains(g.Id);
@@ -40,7 +41,7 @@ public class TrainingPlanGenerator(IDbContextFactory<AppDbContext> factory, IOpt
                     db.Workouts.RemoveRange(paused.Workouts.Where(w => !w.IsCompleted && w.ScheduledDate >= today));
                 continue;
             }
-            var advice = RaceAdvisor.Assess(g, prefs, today, hu);
+            var advice = RaceAdvisor.Choose(g, prefs, today, hu);
             var plan = g.TrainingPlan;
             if (plan == null)
             {
@@ -59,52 +60,15 @@ public class TrainingPlanGenerator(IDbContextFactory<AppDbContext> factory, IOpt
             if (!keepStart) plan.StartDate = today;
             plan.EndDate = g.EventDate.Date;
             plan.WeeklyVolumes = null;
-            plan.AiDescription = advice.Reason + "\n" + advice.Limitation;
-            if (requestCoach)
-                plan.AiDescription += "\n" + await CoachNote(g, prefs, advice.Method.Value, language);
+            var (status, note) = requestCoach
+                ? await coach.ExplainAsync(g, selected, prefs, advice.Method.Value, today, hu,
+                    schedule[g.Id].Concat(retained[g.Id]), jointCalendar, history)
+                : (CoachNoteStatus.NotRequested, null);
+            plan.AiDescription = PlanExplanation.Store(advice.Reason + "\n" + advice.Limitation, status, note);
             g.SchedulePreferencesJson = prefs.ToJson();
             plan.Workouts.AddRange(schedule[g.Id]);
         }
         // EF persists removals and replacements together; no partial calendar on error.
         await db.SaveChangesAsync();
-    }
-
-    private async Task<string> CoachNote(Goal g, SchedulePreferences prefs, TrainingMethodology method, string lang)
-    {
-        var hu = lang == "hu";
-        var unavailable = hu ? "Az AI-magyarázat nem érhető el. A naptár a helyi szabályokkal készült." :
-            "The AI note is unavailable. The calendar uses the local planning rules.";
-        if (!CoachAvailable) return unavailable;
-        var cfg = settings.Value;
-        var client = new AzureOpenAIClient(new Uri(cfg.Endpoint), new ApiKeyCredential(cfg.ApiKey)).GetChatClient(cfg.DeploymentName);
-        var profile = new
-        {
-            sport = g.SportType.ToString(),
-            g.TargetDistanceKm,
-            targetMinutes = g.TargetTime?.TotalMinutes,
-            daysUntilRace = (g.EventDate.Date - DateTime.Today).Days,
-            usualMinutes = g.WeeklyMinutes,
-            g.BaseWeeks,
-            g.UsualSessions,
-            g.LongestMinutes,
-            g.LongestKm,
-            g.RecentResultMinutes,
-            futureWeeklyMinuteLimit = prefs.MaxMinutesPerWeek,
-            method = method.ToString()
-        };
-        try
-        {
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(35));
-            var reply = await client.CompleteChatAsync([new SystemChatMessage(
-                $"Write in {(hu ? "Hungarian" : "English")}. In two short sentences explain one benefit and one tradeoff of the chosen preparation for this athlete. Do not prescribe sessions, change the plan, infer measurements or promise outcomes."),
-                new UserChatMessage(JsonSerializer.Serialize(profile))], cancellationToken: timeout.Token);
-            var text = reply.Value.Content.FirstOrDefault()?.Text?.Trim();
-            if (!string.IsNullOrWhiteSpace(text)) return text;
-            logger.LogWarning("Coach returned no text");
-        }
-        catch (ClientResultException e) { logger.LogWarning("Optional coach request failed with status {Status}", e.Status); }
-        catch (HttpRequestException) { logger.LogWarning("Optional coach connection failed"); }
-        catch (OperationCanceledException) { logger.LogWarning("Optional coach timed out"); }
-        return unavailable;
     }
 }

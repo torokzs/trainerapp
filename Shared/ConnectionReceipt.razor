@@ -1,0 +1,41 @@
+@inject StravaHistoryService History
+@inject LocalizationService L
+@implements IDisposable
+
+<section class="connection-receipt" aria-live="polite">
+    <div><h2>@T("Connected to Strava", "Strava csatlakoztatva")</h2>
+        @if (history is { } h)
+        {
+            var other = Math.Max(0, h.Activities - h.Run.Sessions - h.Ride.Sessions);
+            <p><b>@h.Activities @T("activities loaded from the last 13 weeks", "edzés betöltve az utolsó 13 hétből")</b>
+                · @T("running", "futás") @h.Run.Sessions · @T("cycling", "kerékpár") @h.Ride.Sessions · @T("other", "egyéb") @other
+                @if (h.Routines.Count > 0) { <span> · @h.Routines.Count @T("recurring sessions found", "ismétlődő edzés felismerve")</span> }</p>
+        }
+        else if(error!=null){<p>@error</p>}
+        else{<p role="status">@T("Loading your last 13 weeks…","Az utolsó 13 heted betöltése…")</p>}
+    </div>
+    <a class="diary-link" href="/activities">@T("View activities", "Edzések megnyitása") →</a>
+</section>
+
+@code {
+    readonly CancellationTokenSource lifetime=new();
+    StravaHistory? history;
+    string? error;
+    string T(string en,string hu)=>L.CurrentLanguage=="hu"?hu:en;
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if(!firstRender)return;
+        try { history=await History.GetAsync(lifetime.Token); }
+        catch(OperationCanceledException) when(lifetime.IsCancellationRequested){ return; }
+        catch(OperationCanceledException){ error=T("Reconnect to see your activities.","Az edzésekhez kapcsolódj újra."); }
+        catch(StravaException e){error=e.Failure switch {
+            StravaFailure.Permission=>T("Activity access was not granted.","Az edzések olvasásához nem kaptunk engedélyt."),
+            StravaFailure.RateLimited=>T("Strava's request limit was reached; try again in 15 minutes.","Elértük a Strava kérési korlátját. 15 perc múlva próbáld újra."),
+            StravaFailure.Reconnect=>T("Reconnect to see your activities.","Az edzésekhez kapcsolódj újra."),
+            _=>T("Activity loading failed. You can still plan your race.","Nem sikerült betölteni az edzéseket. A tervezést ettől még elkezdheted.")};}
+        catch(HttpRequestException){ error=T("Activity loading failed. You can still plan your race.","Nem sikerült betölteni az edzéseket. A tervezést ettől még elkezdheted."); }
+        if(history==null && error==null) error=T("Reconnect to see your activities.","Az edzésekhez kapcsolódj újra.");
+        StateHasChanged();
+    }
+    public void Dispose(){lifetime.Cancel();lifetime.Dispose();}
+}

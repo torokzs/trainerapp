@@ -22,6 +22,14 @@ public class SchedulePreferences
     /// <summary>Maximum training sessions per week (including club). Default: 6 (1 rest day).</summary>
     public int MaxSessionsPerWeek { get; set; } = 6;
     public int? MaxMinutesPerWeek { get; set; }
+    /// <summary>Optional manual history for the other sport on a single-sport plan, never training capacity.</summary>
+    public int? OtherSportMinutesPerWeek { get; set; }
+    /// <summary>Missing goal IDs use the independent recommendation.</summary>
+    public Dictionary<int, TrainingMethodology> MethodChoices { get; set; } = [];
+    public List<CrossTrainingSlot> CrossTraining { get; set; } = [];
+    public DateTime? CrossTrainingFrom { get; set; }
+    /// <summary>Recurring Strava sessions were offered once; later edits by the athlete are kept.</summary>
+    public bool StravaRoutinesReviewed { get; set; }
 
     // Day name helpers
     public static readonly string[] DayNames = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -34,6 +42,8 @@ public class SchedulePreferences
         var result = JsonSerializer.Deserialize<SchedulePreferences>(json);
         if (result?.AvailableDays is not { Length: 7 })
             throw new JsonException("Schedule must have seven available-day flags.");
+        result.MethodChoices ??= [];
+        result.CrossTraining ??= [];
         return result;
     }
 

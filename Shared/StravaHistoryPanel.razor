@@ -1,0 +1,132 @@
+@inject LocalizationService L
+
+@if (History is { } h)
+{
+    var d = Sport is SportType s ? h.For(s) : null;
+    if (Compact)
+    {
+        <section class="strava-baseline" aria-label="@T("Your Strava baseline", "Strava-alapod")">
+            <span class="strava-mark">Strava · @T("last 4 weeks", "utolsó 4 hét")</span>
+            @if (d is { Sessions: > 0 })
+            {
+                <p><b>@d.MinutesPerWeek @T("min/week", "perc/hét")</b> · @d.SessionsPerWeek.ToString("0.#", Culture) @T("sessions", "alkalom")
+                    · @T("longest", "leghosszabb") @d.LongestMinutes @T("min", "perc")@(d.LongestKm > 0 ? $" ({d.LongestKm.ToString("0.#", Culture)} km)" : "")
+                    @if (h.OtherMinutesPerWeek > 0) { <span> · @T("other training", "egyéb edzés") @h.OtherMinutesPerWeek @T("min/week", "perc/hét")</span> }</p>
+            }
+            else { <p>@T("No sessions in this sport in the last 13 weeks.", "Az utolsó 13 hétben nincs edzés ebben a sportágban.")</p> }
+        </section>
+    }
+    else
+    {
+        var peak = Math.Max(1, h.Weeks.Max(w => w.Total));
+        <section class="strava-history" aria-label="@T("Training loaded from Strava", "Strava-edzések")">
+            <header class="strava-history-head">
+                <div>
+                    <span class="strava-mark">Strava · @T("last 13 weeks", "utolsó 13 hét")</span>
+                    <h3><b>@h.Activities</b> @T("activities analysed", "edzést elemeztünk")</h3>
+                </div>
+                <p>@T("Only weekly totals, intensity shares and recurring sessions are used for planning.", "A tervezéshez csak heti összesítést, intenzitásarányt és ismétlődő edzéseket használunk.")</p>
+            </header>
+
+            @if (h.Activities == 0)
+            {
+                <p>@T("Strava returned no activities from the last 13 weeks. Enter your estimates below.", "A Strava nem adott vissza edzést az utolsó 13 hétből. Add meg lent a saját becslésedet.")</p>
+            }
+            else
+            {
+                @if (d is { Sessions: > 0 })
+                {
+                    <dl class="strava-facts">
+                        <div><dt>@T("Per week, last 4 weeks", "Hetente, utolsó 4 hét")</dt><dd>@d.MinutesPerWeek <small>@T("min", "perc")</small></dd></div>
+                        <div><dt>@T("Sessions per week", "Alkalom hetente")</dt><dd>@d.SessionsPerWeek.ToString("0.#", Culture)</dd></div>
+                        <div><dt>@T("Longest, last 6 weeks", "Leghosszabb, 6 hét")</dt><dd>@d.LongestMinutes <small>@T("min", "perc")@(d.LongestKm > 0 ? $" · {d.LongestKm.ToString("0.#", Culture)} km" : "")</small></dd></div>
+                        <div><dt>@(Sport == SportType.Run ? T("Average pace", "Átlagtempó") : T("Average speed", "Átlagsebesség"))</dt><dd>@Pace(d)</dd></div>
+                        <div><dt>@T("Regular weeks in a row", "Folyamatos hetek")</dt><dd>@d.RegularWeeks@(d.RegularWeeks >= 13 ? "+" : "")</dd></div>
+                        <div><dt>@T("Trend vs previous 4 weeks", "Trend az előző 4 héthez")</dt><dd class="@(d.TrendPercent switch { > 10 => "up", < -10 => "down", _ => "" })">@(d.TrendPercent is int t ? $"{(t > 0 ? "+" : "")}{t}%" : "—")</dd></div>
+                    </dl>
+                    <div class="intensity-split" aria-label="@T("Intensity split", "Intenzitás-eloszlás")">
+                        <div class="intensity-bar" role="img" aria-label="@($"{T("Easy", "Könnyű")} {d.EasyPercent}%, {T("moderate", "közepes")} {d.ModeratePercent}%, {T("hard", "intenzív")} {d.HardPercent}%")">
+                            <i class="easy" style="@Width(d.EasyPercent)"></i><i class="moderate" style="@Width(d.ModeratePercent)"></i><i class="hard" style="@Width(d.HardPercent)"></i>
+                        </div>
+                        <p><span class="key easy"></span>@T("Easy", "Könnyű") @d.EasyPercent% <span class="key moderate"></span>@T("Moderate", "Közepes") @d.ModeratePercent% <span class="key hard"></span>@T("Hard", "Intenzív") @d.HardPercent%
+                            <small>@(h.HeartRate ? T("from heart rate", "pulzus alapján") : T("estimated from pace and workout type", "tempóból és edzéstípusból becsülve"))</small></p>
+                    </div>
+                }
+                else if (Sport is SportType)
+                {
+                    <p class="strava-gap">@(Sport == SportType.Run ? T("No runs in the last 13 weeks — the plan starts from your own estimate.", "Az utolsó 13 hétben nem volt futás — a terv a saját becslésedből indul.") : T("No rides in the last 13 weeks — the plan starts from your own estimate.", "Az utolsó 13 hétben nem volt kerékpározás — a terv a saját becslésedből indul."))</p>
+                }
+
+                <figure class="history-chart">
+                    <figcaption><span>@T("Weekly minutes", "Heti percek")</span>
+                        <span class="legend"><span class="key run"></span>@T("Run", "Futás") <span class="key ride"></span>@T("Ride", "Bringa") <span class="key other"></span>@T("Other", "Egyéb")</span></figcaption>
+                    <div class="history-bars" role="img" aria-label="@ChartLabel(h)">
+                        @foreach (var w in h.Weeks)
+                        {
+                            <span title="@($"{ShortDate(w.Monday)} · {w.Total} {T("min", "perc")} · {w.Sessions} {T("sessions", "edzés")}")">
+                                <i class="other" style="@Height(w.OtherMinutes, peak)"></i><i class="ride" style="@Height(w.RideMinutes, peak)"></i><i class="run" style="@Height(w.RunMinutes, peak)"></i>
+                            </span>
+                        }
+                    </div>
+                    <div class="chart-axis"><span>@ShortDate(h.Weeks[0].Monday)</span><span>@T("this week", "ez a hét")</span></div>
+                </figure>
+
+                <ul class="sport-mix" aria-label="@T("Sport mix", "Sportágak aránya")">
+                    @foreach (var m in h.Mix.Take(6))
+                    {
+                        <li class="@(m.Sport is SportType st ? st.ToString().ToLowerInvariant() : "other")"><b>@MixName(m)</b> @m.Percent% <small>@m.Sessions×</small></li>
+                    }
+                </ul>
+
+                @if (h.Routines.Count > 0)
+                {
+                    <div class="routine-list">
+                        <h4>@T("Recurring sessions we found", "Felismert ismétlődő edzések")</h4>
+                        <ul>
+                            @foreach (var r in h.Routines)
+                            {
+                                <li><span class="routine-day">@Day(r.Slot.Day)</span>
+                                    <span><b>@CrossTrainingPatterns.Name(r.Slot.Sport, Hu)</b> · @r.Slot.Minutes @T("min", "perc") · <span class="effort @r.Intensity.ToString().ToLowerInvariant()">@Level(r.Intensity) @r.Slot.Effort/10</span>
+                                        <small>@T($"seen in {r.Weeks} of the last 8 weeks", $"az utolsó 8 hétből {r.Weeks} héten")</small></span></li>
+                            }
+                        </ul>
+                    </div>
+                }
+                @if (h.Truncated)
+                {
+                    <p class="strava-gap">@T($"Very active account: we read your latest {StravaService.HistoryPageSize * StravaService.HistoryPages} activities, so the oldest weeks in the chart may be incomplete. The last-4-week values are complete.", $"Nagyon aktív fiók: a legutóbbi {StravaService.HistoryPageSize * StravaService.HistoryPages} edzést olvassuk be, ezért a grafikon legrégebbi hetei hiányosak lehetnek. Az utolsó 4 hét értékei teljesek.")</p>
+                }
+            }
+        </section>
+    }
+}
+
+@code {
+    [Parameter, EditorRequired] public StravaHistory? History { get; set; }
+    [Parameter] public SportType? Sport { get; set; }
+    [Parameter] public bool Compact { get; set; }
+    bool Hu => L.CurrentLanguage == "hu";
+    string T(string en, string hu) => Hu ? hu : en;
+    System.Globalization.CultureInfo Culture => System.Globalization.CultureInfo.GetCultureInfo(Hu ? "hu-HU" : "en-GB");
+    static string Width(int percent) => $"width:{Math.Clamp(percent, 0, 100)}%";
+    static string Height(int minutes, int peak) =>
+        $"height:{(minutes * 100.0 / peak).ToString("F1", System.Globalization.CultureInfo.InvariantCulture)}%";
+    string ShortDate(DateTime d) => d.ToString(T("d MMM", "MMM d."), Culture);
+    string Day(int i) => (Hu ? new[] { "Hétfő", "Kedd", "Szerda", "Csütörtök", "Péntek", "Szombat", "Vasárnap" } : SchedulePreferences.DayNames)[i];
+    string Level(Intensity i) => i switch { Intensity.Hard => T("hard", "intenzív"), Intensity.Moderate => T("moderate", "közepes"), _ => T("easy", "könnyű") };
+    string MixName(HistoryMix m) => m.Sport switch
+    {
+        SportType.Run => T("Running", "Futás"),
+        SportType.Ride => T("Cycling", "Kerékpár"),
+        _ => CrossTrainingPatterns.Name(m.Cross ?? CrossSport.Other, Hu)
+    };
+    string Pace(DisciplineHistory d) => d switch
+    {
+        { PaceSecondsPerKm: int p } => $"{p / 60}:{p % 60:00} /km",
+        { SpeedKmh: double v } => $"{v.ToString("0.0", Culture)} km/h",
+        _ => "—"
+    };
+    string ChartLabel(StravaHistory h) => T(
+        $"Average {h.Weeks.Sum(w => w.Total) / h.Weeks.Count} minutes per week over 13 weeks; most recent full week {h.Weeks[^2].Total} minutes.",
+        $"13 hét átlaga heti {h.Weeks.Sum(w => w.Total) / h.Weeks.Count} perc; az utolsó teljes hét {h.Weeks[^2].Total} perc.");
+}

@@ -106,6 +106,32 @@ public sealed class StravaIsolationTests : IDisposable
         Assert.True(b.Active);
     }
 
+    [Fact]
+    public async Task HistoryReadsNewestFirstStopsAtTheCutoffAndOnlyDropsTheOldestWeeks()
+    {
+        var a = await Login("a");
+        provider.HistoryRows = 250; // one run a day, newest first
+        var today = DateTime.UtcNow.Date;
+        var (rows, truncated) = await service.ReadHistoryAsync(a, new DateTimeOffset(today.AddDays(-150), TimeSpan.Zero), default);
+        Assert.Equal(2, provider.Queries.Count);
+        Assert.All(provider.Queries, q => { Assert.DoesNotContain("after=", q); Assert.Contains("before=", q); Assert.Contains("per_page=100", q); });
+        Assert.False(truncated);
+        Assert.Equal(151, rows.Count);
+        Assert.Equal(today.AddDays(-150), rows.Min(r => r.LocalStart).Date);
+
+        provider.HistoryRows = 1000;
+        (rows, truncated) = await service.ReadHistoryAsync(a, new DateTimeOffset(today.AddDays(-900), TimeSpan.Zero), default);
+        Assert.True(truncated);
+        Assert.Equal(6, provider.Queries.Count);
+        Assert.Equal(400, rows.Count);
+        Assert.Equal(today, rows.Max(r => r.LocalStart).Date);
+
+        provider.WrongAthlete = true;
+        var failure = await Assert.ThrowsAsync<StravaException>(() =>
+            service.ReadHistoryAsync(a, new DateTimeOffset(today.AddDays(-30), TimeSpan.Zero), default));
+        Assert.Equal(StravaFailure.Unavailable, failure.Failure);
+    }
+
     private Task<StravaLogins.Login> Login(string code) => service.SignInAsync(code, default);
     private async Task SeedGoals(params StravaLogins.Login[] owners)
     {
@@ -122,7 +148,8 @@ public sealed class StravaIsolationTests : IDisposable
     private sealed class StubProvider : HttpMessageHandler
     {
         public bool WrongAthlete, Limited, Revoked, Unavailable;
-        public int ViewRequests, Deauthorizations;
+        public int ViewRequests, Deauthorizations, HistoryRows;
+        public readonly List<string> Queries = [];
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             switch (request.RequestUri?.AbsolutePath)
@@ -145,6 +172,17 @@ public sealed class StravaIsolationTests : IDisposable
                         return limited;
                     }
                     if (Revoked) return new HttpResponseMessage(HttpStatusCode.Unauthorized);
+                    if (HistoryRows > 0)
+                    {
+                        Queries.Add(request.RequestUri!.Query);
+                        var query = System.Web.HttpUtility.ParseQueryString(request.RequestUri.Query);
+                        int page = int.Parse(query["page"]!), size = int.Parse(query["per_page"]!);
+                        var today = DateTime.UtcNow.Date;
+                        return Json(Enumerable.Range((page - 1) * size, Math.Max(0, Math.Min(size, HistoryRows - (page - 1) * size)))
+                            .Select(i => new { id = 100 + i, athlete = new { id = WrongAthlete ? 22 : 11 }, sport_type = "Run",
+                                start_date_local = today.AddDays(-i).AddHours(9).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'"),
+                                distance = 5000, moving_time = 1800 }).ToArray());
+                    }
                     bool second = request.Headers.Authorization?.Parameter == "access-b";
                     return Json(new[] { new { id = 12, athlete = new { id = second || WrongAthlete ? 22 : 11 },
                         name = second ? "activity-b" : "activity-a", sport_type = "Run", start_date = "2030-07-14T09:00:00Z",

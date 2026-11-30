@@ -13,8 +13,8 @@
 }
 else
 {
-    <p>@T("View your own activities directly from Strava. They are not saved here or used for coaching.",
-        "Saját tevékenységeidet közvetlenül a Straváról nézheted meg. Nem mentjük őket, és nem használjuk őket edzéstervezéshez.")</p>
+    <p>@T("View your own activities directly from Strava. They aren't saved here; the planner uses only weekly summaries of your last 13 weeks.",
+        "Saját tevékenységeidet közvetlenül a Straváról nézheted meg. Nem mentjük őket; a tervező csak az utolsó 13 heted heti összesítését használja.")</p>
     <button class="btn btn-outline-dark mb-3" @onclick="() => LoadAsync(1)" disabled="@loading">
         @(loaded ? T("Refresh from Strava", "Frissítés a Straváról") : T("Show my Strava activities", "Strava-tevékenységeim megjelenítése"))
     </button>
@@ -34,6 +34,7 @@ else
     }
     @if (loaded && !loading && error == null)
     {
+        <p class="activity-count" role="status"><strong>@rows.Count @T("activities loaded on this page","tevékenység betöltve ezen az oldalon")</strong> · @T("shown only to you", "csak te láthatod")</p>
         @if (rows.Count == 0)
         {
             <p role="status">@T("No activities visible on this page.", "Ezen az oldalon nincs megjeleníthető tevékenység.")</p>

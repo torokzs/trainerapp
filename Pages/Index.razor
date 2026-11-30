@@ -17,12 +17,13 @@
                     : T("Sign-in didn't finish. Please try connecting again.", "A bejelentkezés nem fejeződött be. Próbálj újra csatlakozni!"))</p>
             }
             <StravaConnect />
-            <p class="diary-note">@T("You enter your training history yourself, separately for running and cycling. The planner doesn't use your Strava activities.",
-                "A futó- és kerékpáros előzményeidet külön, te adod meg. A tervező nem használja a Strava-tevékenységeidet.")</p>
+            <p class="diary-note">@T("After you connect, the planner reads your last 13 weeks on Strava: weekly volume, longest session, intensity and recurring classes like Pilates or basketball. You can change every value.",
+                "Csatlakozás után a tervező beolvassa az utolsó 13 hetedet a Stravából: heti terhelés, leghosszabb edzés, intenzitás és ismétlődő alkalmak, például pilates vagy kosárlabda. Minden értéket átírhatsz.")</p>
         </section>
     }
     else
     {
+        @if (Connected=="1"){<ConnectionReceipt />}
         <header class="diary-heading">
             <h1>@T("Today", "Ma")</h1>
             <time datetime="@IsoDate(today)">@DateLabel(today, "dddd, d MMMM", "MMMM d., dddd")</time>
@@ -89,11 +90,11 @@
         else
         {
             <section class="diary-intro">
-                <h2>@(hasPlan ? T("No upcoming workouts", "Nincs közelgő edzésed") : T("Build your first week", "Tervezd meg az első heted!"))</h2>
+                <h2>@(hasPlan ? T("No upcoming workouts", "Nincs közelgő edzésed") : T("From your usual week to race day", "A megszokott hetedtől a versenynapig"))</h2>
                 <p class="diary-lead">@(hasPlan
                     ? T("You can revisit completed sessions in your calendar or set your next race goal.", "A naptárban megnézheted a teljesített edzéseket, vagy megadhatod a következő versenycélodat.")
-                    : T("Choose a running or cycling event and tell us about your recent training in that sport. Your plan starts from the history you enter, not from Strava activities.",
-                        "Válassz futó- vagy kerékpáros versenyt, és add meg az adott sportágban végzett közelmúltbeli edzéseidet. A terv az általad megadott előzményekből készül, nem a Strava-tevékenységeidből."))</p>
+                    : T("Choose a running or cycling event. Your plan starts from your last 13 weeks on Strava, including recurring cross-training, and you can adjust every value.",
+                        "Válassz futó- vagy kerékpáros versenyt! A terv az utolsó 13 hetedből indul a Strava alapján, az ismétlődő keresztedzésekkel együtt, és minden értéket módosíthatsz."))</p>
                 <a class="diary-button" href="/goals">@T("Set up a race goal", "Versenycél megadása")</a>
                 @if (hasPlan)
                 {
@@ -106,6 +107,7 @@
 
 @code {
     [SupplyParameterFromQuery(Name = "error")] public string? LoginError { get; set; }
+    [SupplyParameterFromQuery(Name = "connected")] public string? Connected { get; set; }
     private DateTime today = DateTime.Today;
     private List<Workout> workouts = [];
     private bool loading, loadFailed, hasPlan, saving;

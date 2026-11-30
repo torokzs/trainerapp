@@ -4,6 +4,10 @@
 
 Az összevetés a megadott Foundry-erőforráson a `gpt-6.2-astra` és a `model-router` telepítések élő válaszaival készült. Hat páros feladat, majd két páros kontroll: összesen **16 sikeres API-hívás**, kizárólag mesterséges profilokkal. Sem Strava-adat, sem valódi felhasználói rekord nem szerepelt a bemenetekben.
 
+**Az alkalmazás új verziójában:** a naptárt a helyi tervező állítja össze. Külön kérésre az Astra a kézzel megadott sportági edzésalap, jövőbeli keret, választott módszer, megerősített keresztedzések és tényleges heti beosztás alapján magyarázza meg a tervet. A naplóban rögzített keresztedzések ismétlődéseinek AI-felismerése külön gombbal kérhető; csak sportág, relatív hét és nap, percek és saját erőfeszítésérték kerül ki. A javaslatot jóvá kell hagyni. Egyik művelet sem kér Strava-adatokat.
+
+A kód az ellenőrzött dev-erőforrás `POST /openai/v1/chat/completions` végpontját használja, `model: gpt-6.2-astra`, `reasoning_effort: medium` beállítással. Az `AzureOpenAI:PlanningDeploymentName` szándékosan különbözik a korábbi `DeploymentName` mezőtől: a régi routerbeállítás nem írja felül. A meglévő `Endpoint` és `ApiKey` szükséges; más erőforrás vagy telepítés esetén az AI nem indul. Nem kell felülírni Key Vault-titkot vagy új modellt telepíteni. Nincs routeres tartalék vagy automatikus újrapróbálkozás. A pilot a végpontot és a modellt tesztelte, nem ezt az új paraméterezést: a mostani integráció kérésformátumát és hibakezelését szimulált HTTP-válaszokkal ellenőrizzük, új fizetős modellhívás nélkül.
+
 | Az eredeti hat eset eredménye | Astra 6.2 | model-router |
 |---|---:|---:|
 | Valamennyi előre megadott gépi feltételt teljesítő válasz | 6/6 | 5/6 |

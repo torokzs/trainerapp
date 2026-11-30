@@ -1,0 +1,106 @@
+@implements IDisposable
+@inject LocalizationService L
+@inject TrainingPlanGenerator Planner
+
+<details class="cross-editor field-extras" open="@(Slots.Count>0)">
+    <summary>@T("Regular cross-training (optional)", "Rendszeres keresztedzés (opcionális)")</summary>
+    <p>@T("A basketball game and a Pilates class can feel very different. Record the effort you actually felt; neither replaces a long run or ride.", "Egy kosármeccs és egy Pilates-óra egészen más terhelés lehet. A saját érzetedet add meg; egyik sem helyettesíti a hosszú futást vagy tekerést.")</p>
+    @if (Slots.Count>0)
+    {
+        <ul class="cross-list">
+            @foreach(var slot in Slots.OrderBy(s=>s.Day))
+            {
+                <li><span><b>@Day(slot.Day) · @Sport(slot.Sport)</b> · @Facts(slot.Minutes,slot.Effort)</span>
+                    <button class="btn btn-link" @onclick="() => Slots.Remove(slot)">@L["Delete"]</button></li>
+            }
+        </ul>
+    }
+    <fieldset disabled="@busy" class="cross-fields">
+        <legend>@T("Add a session", "Edzés hozzáadása")</legend>
+        <label>@T("Source", "Mit adsz meg?")<select class="form-select" @bind="past">
+            <option value="false">@T("A fixed weekly class or game","Fix heti óra vagy mérkőzés")</option>
+            <option value="true">@T("A session from my own diary","Korábbi alkalom a saját edzésnaplómból")</option>
+        </select></label>
+        <label>@L["Sport"] <select class="form-select" @bind="sport">@foreach(var s in Enum.GetValues<CrossSport>()){<option value="@s">@Sport(s)</option>}</select></label>
+        @if (past)
+        {
+            <label>@L["Date"] <input class="form-control" type="date" @bind="date" min="@Iso(DateTime.Today.AddDays(-55))" max="@Iso(DateTime.Today)" /></label>
+        }
+        else
+        {
+            <label>@T("Day each week","Heti nap") <select class="form-select" @bind="day">@for(int i=0;i<7;i++){<option value="@i">@Day(i)</option>}</select></label>
+        }
+        <label>@T("Duration (min)", "Időtartam (perc)") <input class="form-control" type="number" @bind="minutes" min="5" max="480" /></label>
+        <label>@T("Felt effort (1–10)", "Érzett erőfeszítés (1–10)") <input class="form-control" type="number" @bind="effort" min="1" max="10" /><small>@T("1: very light · 5: moderate · 7+: hard","1: nagyon könnyű · 5: közepes · 7-től: nehéz")</small></label>
+        <div><button class="diary-button secondary" @onclick="Add">@(past ? T("Add diary entry","Naplóbejegyzés hozzáadása") : T("Reserve each week","Heti alkalom rögzítése"))</button></div>
+    </fieldset>
+    @if (Entries.Count>0)
+    {
+        <p>@T("Your diary and Strava sessions · last 8 weeks", "Edzésnapló és Strava-alkalmak · utolsó 8 hét")</p>
+        <ul class="cross-list">@foreach(var entry in Entries.OrderByDescending(e=>e.Date))
+        {
+            <li><span>@Iso(entry.Date) · @Sport(entry.Sport) · @Facts(entry.Minutes,entry.Effort)</span><button class="btn btn-link" disabled="@busy" @onclick="() => Remove(entry)">@L["Delete"]</button></li>
+        }</ul>
+        <p>@T("Two consecutive weeks on the same weekday can suggest a routine. Nothing is scheduled until you confirm it.", "Két egymást követő héten azonos napon végzett edzés már utalhat heti rutinra. Csak azt tervezzük be, amit jóváhagysz.")</p>
+        <div class="wizard-actions"><button class="diary-button secondary" disabled="@(busy || Entries.Count<2)" @onclick="Local">@T("Find weekly patterns locally","Ismétlődések keresése helyben")</button>
+            @if (Planner.CoachAvailable)
+            {
+                <button class="diary-button secondary" disabled="@(busy || Entries.Count<2)" @onclick="Recognize">@T("Send these entries to Astra for recognition","Ezeket a bejegyzéseket elemezze az Astra")</button>
+            }
+        </div>
+        @if (Planner.CoachAvailable){<p class="diary-note">@T("Astra receives only sport, relative timing, minutes and effort from these entries — no names, dates or routes.", "Az Astra csak a bejegyzések sportágát, relatív időzítését, perceit és erőfeszítését kapja meg — nevet, dátumot, útvonalat nem.")</p>}
+    }
+    <p role="status">@message</p>
+    @foreach(var slot in suggestions)
+    {
+        <button class="diary-button secondary" disabled="@busy" @onclick="() => Confirm(slot)">@T("Use weekly","Hetente beillesztem"): @Day(slot.Day) · @Sport(slot.Sport) · @Facts(slot.Minutes,slot.Effort)</button>
+    }
+</details>
+
+@code {
+    [Parameter, EditorRequired] public List<CrossTrainingSlot> Slots { get; set; } = [];
+    [Parameter, EditorRequired] public List<CrossTrainingEntry> Entries { get; set; } = [];
+    readonly CancellationTokenSource lifetime=new();
+    bool past,busy;
+    CrossSport sport;
+    int day;
+    int? minutes, effort;
+    DateTime date=DateTime.Today;
+    string? message;
+    List<CrossTrainingSlot> suggestions=[];
+    string T(string en,string hu)=>L.CurrentLanguage=="hu"?hu:en;
+    string Day(int i)=> (L.CurrentLanguage=="hu"?new[]{"Hétfő","Kedd","Szerda","Csütörtök","Péntek","Szombat","Vasárnap"}:SchedulePreferences.DayNames)[i];
+    string Sport(CrossSport s)=>CrossTrainingPatterns.Name(s,L.CurrentLanguage=="hu");
+    string Facts(int m,int e)=>$"{m} {T("min","perc")} · {e}/10";
+    static string Iso(DateTime d)=>d.ToString("yyyy-MM-dd");
+    void Add()
+    {
+        var entry=new CrossTrainingEntry(past?date:DateTime.Today,sport,minutes??0,effort??0);
+        if(!CrossTrainingPatterns.Valid(entry,DateTime.Today)){message=T("Use a date in the past 8 weeks, 5–480 minutes and effort 1–10.","Az utolsó 8 hétből válassz dátumot, 5–480 percet és 1–10 erőfeszítést.");return;}
+        if(!past){Confirm(new(day,sport,entry.Minutes,entry.Effort));return;}
+        if(Entries.Count>=CrossTrainingPatterns.MaxEntries || Entries.Any(e=>e.Sport==sport && e.Date==date))
+        {message=T("Duplicate entry or diary limit reached (32).","Ez az alkalom már szerepel, vagy elérted a 32 bejegyzéses határt.");return;}
+        Entries.Add(entry);suggestions.Clear();message=T("Entry added.","Alkalom hozzáadva.");
+    }
+    void Remove(CrossTrainingEntry e){Entries.Remove(e); suggestions.Clear();message=null;}
+    void Confirm(CrossTrainingSlot slot)
+    {
+        if(Slots.Any(s=>s.Day==slot.Day)){message=T("This weekday is reserved. Remove the existing entry to change it.","Ez a nap már foglalt. A módosításhoz töröld az előző alkalmat.");return;}
+        Slots.Add(slot);suggestions.Remove(slot);message=T("Added to the weekly schedule.","Hozzáadva a heti tervhez.");
+    }
+    void Show(IEnumerable<CrossTrainingSlot> slots)
+    {
+        suggestions=slots.Where(s=>!Slots.Any(f=>f.Day==s.Day)).ToList();
+        message=suggestions.Count==0 ? T("No new weekly pattern found.","Nincs új, felismerhető heti ismétlődés.") : T("Confirm the sessions you expect to continue.","Erősítsd meg, melyik alkalommal számoljunk a továbbiakban.");
+    }
+    void Local()=>Show(CrossTrainingPatterns.Detect(Entries));
+    async Task Recognize()
+    {
+        busy=true;suggestions.Clear();message=T("Astra is comparing the entries…","Az Astra összeveti a bejegyzéseket…");
+        try{Show(await Planner.RecognizeCrossTrainingAsync(Entries.ToArray(),lifetime.Token));}
+        catch(OperationCanceledException) when(lifetime.IsCancellationRequested){}
+        catch(PlanInputException){message=T("Astra couldn't verify the patterns. Use local recognition or reserve a day yourself.","Az Astra nem tudta megerősíteni a mintát. Keresd helyben az ismétlődést, vagy adj meg fix heti napot.");}
+        finally{busy=false;}
+    }
+    public void Dispose(){lifetime.Cancel();lifetime.Dispose();}
+}
