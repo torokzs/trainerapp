@@ -100,14 +100,14 @@ try {
 
     if ($SkipBackup) { Write-Warning 'Deploying without a database backup.' }
     else {
-        # Runs in the Kudu container, which shares /home with the app. The command contains no quotes.
+        # Kudu runs argv directly, so invoke Bash explicitly for the backup script.
         $dir = $db.Substring(0, $db.LastIndexOf('/'))
-        $command = "cd $dir || exit 3; f=$($db.Substring($dir.Length + 1)); s=$(Get-Date -Format 'yyyyMMdd-HHmmss'); " +
+        $command = "f=$($db.Substring($dir.Length + 1)); s=$(Get-Date -Format 'yyyyMMdd-HHmmss'); " +
             'if [ ! -f $f ]; then echo NO_DATABASE; exit 0; fi; ' +
             'if command -v sqlite3 >/dev/null 2>&1; then sqlite3 $f .backup\ $f.bak-$s || exit 4; ' +
             'else for x in $f $f-wal $f-shm; do [ ! -f $x ] || cp -p $x $x.bak-$s || exit 5; done; fi; ls -l $f*.bak-$s'
         $body = Join-Path $work 'backup.json'
-        @{ command = $command; dir = $dir } | ConvertTo-Json -Compress | Set-Content $body -Encoding utf8NoBOM
+        @{ command = "bash -c `"$command`""; dir = $dir } | ConvertTo-Json -Compress | Set-Content $body -Encoding utf8NoBOM
         $result = az rest --method post --url "https://$($site.scm ?? "$App.scm.azurewebsites.net")/api/command" `
             --resource 'https://management.core.windows.net/' --headers 'Content-Type=application/json' --body "@$body" -o json | ConvertFrom-Json
         if ($result.ExitCode -ne 0) { throw "Database backup failed ($($result.ExitCode)): $($result.Error)" }
