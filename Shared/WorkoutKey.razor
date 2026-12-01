@@ -1,0 +1,41 @@
+@inject LocalizationService L
+
+<figure class="workout-key @(Compact ? "compact" : null)" aria-hidden="@(Compact ? "true" : null)">
+    <svg viewBox="0 0 128 44" width="128" height="44" fill="none" aria-hidden="true" focusable="false">
+        <path d="M3 38H125 M3 22H125" stroke="#c1d1d6" stroke-dasharray="3 4" />
+        <path d="@Shape" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+    </svg>
+    @if (!Compact)
+    {
+        <figcaption><strong>@Name</strong><span>@Meaning</span>
+            @if (!Grouped){<small>@T("Read left to right. Higher means harder; this is an illustration, not a measurement.", "Balról jobbra halad az idő. A magasabb vonal erősebb terhelést mutat; ez szemléltetés, nem mérés.")</small>}
+        </figcaption>
+    }
+</figure>
+
+@code {
+    [Parameter, EditorRequired] public WorkoutType Type { get; set; }
+    [Parameter, EditorRequired] public SportType Sport { get; set; }
+    [Parameter] public bool Compact { get; set; }
+    [Parameter] public bool Grouped { get; set; }
+    string T(string en,string hu)=>L.CurrentLanguage=="hu"?hu:en;
+    string Name=>Type switch {
+        WorkoutType.Easy=>T("Easy endurance","Könnyű állóképességi edzés"),
+        WorkoutType.Long=>Sport==SportType.Run?T("Long run","Hosszú futás"):T("Long ride","Hosszú tekerés"),
+        WorkoutType.Tempo=>T("Tempo segments","Tempószakaszok"), WorkoutType.Intervals=>T("Intervals","Résztávok"),
+        WorkoutType.Recovery=>T("Active recovery","Átmozgatás"), WorkoutType.Race=>T("Race day","Versenynap"), _=>T("Rest","Pihenő") };
+    string Meaning=>Type switch {
+        WorkoutType.Easy=>T("Build aerobic endurance at an effort where a full sentence comes easily. Ease off on hills.", "Az aerob állóképességedet építi. Olyan erővel haladj, hogy egész mondatokban tudj beszélni; emelkedőn lassíts."),
+        WorkoutType.Long=>T("Longer means more time, not more speed. Stay conversational and practise your race-day drinking and fuelling routine.", "A hosszú itt időt jelent, nem nagyobb tempót. Maradj beszélgetős ritmusban, és próbáld ki a versenyre tervezett ivást és frissítést."),
+        WorkoutType.Tempo=>T("Between an easy warm-up and cool-down, practise sustained, controlled efforts. Use the work and recovery times in the session, not a hoped-for finish pace.", "Könnyű bemelegítés és levezetés között tartós, kontrollált erőkifejtést gyakorolsz. A munkát és a pihenőt az edzésleírás szerint váltogasd, ne a vágyott céltempót hajszold."),
+        WorkoutType.Intervals=>T("Short, hard but repeatable efforts alternate with easy movement. Aim to finish the last repeat with the same control as the first, not to sprint all-out.", "Rövid, erős, ismételhető szakaszok váltakoznak könnyű mozgással. Az utolsó ismétlés is legyen olyan kontrollált, mint az első; ez nem maximális sprint."),
+        WorkoutType.Recovery=>T("Move more gently than on an easy day. The aim is to feel fresher, not to make up missed training.", "A könnyű edzésnél is lazábban mozogj. A cél a frissülés, nem az elmaradt terhelés pótlása."),
+        WorkoutType.Race=>T("Start at a rehearsed effort. The course and conditions matter more than an untested pace.", "Begyakorolt erőkifejtéssel kezdj. A terephez és a körülményekhez igazodj, ne egy ki nem próbált tempóhoz."),
+        _=>T("No training is scheduled. There is nothing to make up tomorrow.", "Erre a napra nincs edzés. Másnap nem kell bepótolni.") };
+    string Shape=>Type switch {
+        WorkoutType.Tempo=>"M4 35 15 29H23L26 16H49L51 29H62L65 16H92L95 29H111L124 35",
+        WorkoutType.Intervals=>"M4 35 16 28H23L26 8H34L37 29H47L50 8H58L61 29H71L74 8H82L85 29H95L98 8H106L109 29 124 35",
+        WorkoutType.Long=>"M4 35 15 27H112L124 34",
+        WorkoutType.Recovery=>"M4 37 19 33H91L106 36", WorkoutType.Race=>"M4 31 22 24 93 23 124 18",
+        WorkoutType.Rest=>"M4 38H124", _=>"M4 35 18 28H80L94 35" };
+}

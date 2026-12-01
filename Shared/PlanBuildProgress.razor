@@ -1,0 +1,47 @@
+@using TrainerApp.Services
+@inject LocalizationService L
+
+<div class="plan-build" role="status" aria-live="polite">
+    <div class="plan-build-head">
+        <strong>@Current.Label</strong>
+        <span>@T(WithAi ? "With AI this can take one or two minutes." : "Almost done.", WithAi ? "AI-val ez egy-két percig is eltarthat." : "Mindjárt kész.")</span>
+    </div>
+    <div class="plan-build-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="@Current.From"
+         aria-label="@T("Building the calendar", "Naptár készítése")">
+        <i @key="Stage" style="--from:@(Current.From)%;--to:@(Current.To)%;--dur:@(Current.Seconds)s"></i>
+    </div>
+    <ol class="plan-build-steps">
+        @foreach (var step in Steps)
+        {
+            var state = step.Stages.Contains(Stage) ? "now" : step.Stages.Max() < Stage ? "done" : "next";
+            <li class="@state"><span aria-hidden="true">@(state == "done" ? "✓" : "")</span>@step.Label</li>
+        }
+    </ol>
+</div>
+
+@code {
+    [Parameter] public PlanBuildStage Stage { get; set; }
+    [Parameter] public bool WithAi { get; set; }
+    string T(string en, string hu) => L.CurrentLanguage == "hu" ? hu : en;
+
+    sealed record Step(string Label, PlanBuildStage[] Stages);
+
+    IEnumerable<Step> Steps => WithAi
+        ? [new(T("Calculating the training calendar", "Edzésnaptár kiszámítása"), [PlanBuildStage.Calculating]),
+           new(T("AI coach reviews the plan", "Az AI-edző átnézi a tervet"), [PlanBuildStage.AiReview, PlanBuildStage.Refining]),
+           new(T("Writing your personal explanation", "Személyes magyarázat megírása"), [PlanBuildStage.AiExplanation]),
+           new(T("Saving", "Mentés"), [PlanBuildStage.Saving])]
+        : [new(T("Calculating the training calendar", "Edzésnaptár kiszámítása"), [PlanBuildStage.Calculating]),
+           new(T("Saving", "Mentés"), [PlanBuildStage.Saving])];
+
+    // Each stage creeps towards its end while the slow step runs, so the bar never looks frozen.
+    (string Label, int From, int To, int Seconds) Current => (Stage, WithAi) switch
+    {
+        (PlanBuildStage.Calculating, true) => (T("Calculating the training calendar…", "Edzésnaptár kiszámítása…"), 3, 12, 3),
+        (PlanBuildStage.Calculating, false) => (T("Calculating the training calendar…", "Edzésnaptár kiszámítása…"), 5, 70, 3),
+        (PlanBuildStage.AiReview, _) => (T("The AI coach is reviewing the plan…", "Az AI-edző átnézi a tervet…"), 12, 55, 70),
+        (PlanBuildStage.Refining, _) => (T("Applying the AI coach's changes…", "Az AI-edző javaslatainak beépítése…"), 55, 62, 3),
+        (PlanBuildStage.AiExplanation, _) => (T("Writing your personal explanation…", "Személyes magyarázat megírása…"), 62, 93, 50),
+        _ => (T("Saving the calendar…", "Naptár mentése…"), WithAi ? 93 : 70, 99, 3)
+    };
+}

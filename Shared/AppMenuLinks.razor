@@ -1,0 +1,36 @@
+@implements IDisposable
+@inject NavigationManager Navigation
+
+<nav class="app-menu" aria-label="@(Hu ? "Főmenü" : "Main menu")">
+    @foreach (var (url, label, icon) in Links)
+    {
+        <a href="@url" aria-current="@(Active == url ? "page" : null)" target="@(url == "/account" ? "_top" : null)">
+            <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="@icon"/></svg><span>@label</span>
+        </a>
+    }
+</nav>
+
+@code {
+    [Parameter] public bool Hu { get; set; }
+    [Parameter] public bool SignedIn { get; set; }
+    private IEnumerable<(string, string, string)> Links
+    {
+        get
+        {
+            yield return ("/", Hu ? "Edzésnaptár" : "Training calendar", "M6 5h12q2 0 2 2v12q0 2-2 2H6q-2 0-2-2V7q0-2 2-2ZM8 3v4m8-4v4M4 10h16m-12 5h3");
+            yield return ("/activities", Hu ? "Tevékenységek" : "Activities", "M2 13h5l3-9 4 16 3-9 2 2h3");
+            yield return ("/goals/race", Hu ? "Cél megadása" : "Set a goal", "M5 21V4q4-3 8 0t7 0v9q-4 3-8 0t-7 0");
+            yield return ("/goals/method", Hu ? "Edzésmódszer" : "Training method", "M3 6h7m4 0h7M3 12h12m4 0h2M3 18h3m4 0h11M10 3v6m5 0v6m-9 0v6");
+            if (SignedIn) yield return ("/account", Hu ? "Fiók" : "Account", "M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM4 21v-2c0-6 16-6 16 0v2");
+        }
+    }
+    private string Active => new Uri(Navigation.Uri).AbsolutePath.TrimEnd('/').ToLowerInvariant() switch
+    {
+        "" or "/plan" => "/",
+        "/goals" or "/goals/history" or "/goals/schedule" => "/goals/race",
+        var path => path
+    };
+    protected override void OnInitialized() => Navigation.LocationChanged += LocationChanged;
+    private void LocationChanged(object? sender, LocationChangedEventArgs args) => _ = InvokeAsync(StateHasChanged);
+    public void Dispose() => Navigation.LocationChanged -= LocationChanged;
+}

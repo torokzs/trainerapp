@@ -1,0 +1,28 @@
+@page "/ajandek/{code?}"
+@model TrainerApp.Pages.GiftModel
+@addTagHelper *, Microsoft.AspNetCore.Mvc.TagHelpers
+<!doctype html>
+<html lang="hu">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <title>Neked készült — TrainerApp</title>
+    <link rel="icon" type="image/svg+xml" href="~/art/brand.svg" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/bootstrap/bootstrap.min.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/site.css" asp-append-version="true" />
+</head>
+<body class="gift-on @(Model.Winter ? "gift-winter" : null) gift-claim-page">
+    <component type="typeof(TrainerApp.Shared.GiftSky)" render-mode="Static" param-Winter="Model.Winter" />
+    <header class="masthead"><div class="masthead-inner">
+        <component type="typeof(TrainerApp.Shared.BrandMark)" render-mode="Static" />
+    </div></header>
+    <main class="gift-claim">
+        <img src="~/art/gift/heart-hat.svg" alt="" width="176" height="160" />
+        <h1>@(Model.Winter ? $"{Model.Name}, a Mikulás hozott neked valamit." : $"{Model.Name}, valamit készítettem neked.")</h1>
+        <p>Egy saját edzőt a versenyedhez. A Strava-edzéseidből tervez, és minden héten szurkol neked. Kapcsolódj a Stravával, és kibontjuk.</p>
+        <a class="btn gift-accept" href="/strava/login">Kibontom a Stravával</a>
+        <p class="gift-claim-note">A Strava csak az edzéseidhez ad hozzáférést. A jelszavad nem jut el hozzánk.</p>
+    </main>
+</body>
+</html>

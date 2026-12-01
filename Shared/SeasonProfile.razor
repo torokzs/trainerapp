@@ -1,0 +1,81 @@
+@inject LocalizationService L
+
+@if (Weeks.Count > 0)
+{
+    var peak = Weeks.Max(w => w.Minutes);
+    <section class="season-profile">
+        <div class="season-caption">
+            <h3>@T("Weekly training time", "Heti edzésidő")</h3>
+            <span>@Weeks.Count @T("weeks", "hét") · @T("race-sport training only", "csak a versenysportág edzései")</span>
+        </div>
+        <div class="load-chart" role="group" aria-label="@T("Training minutes by week", "Edzéspercek hetente")">
+            @foreach (var w in Weeks)
+            {
+                var height = (w.Minutes * 100.0 / Math.Max(peak, 1)).ToString("F1", System.Globalization.CultureInfo.InvariantCulture);
+                var title = $"{Range(w)} · {Label(w)} · {w.Minutes} {T("min", "perc")}";
+                @if (OnWeek.HasDelegate)
+                {
+                    <button class="load-slot @Tone(w)" title="@title" aria-label="@title" @onclick="() => OnWeek.InvokeAsync(w.Start)">
+                        <i style="@($"height:max(3px,{height}%)")"></i>
+                    </button>
+                }
+                else
+                {
+                    <span class="load-slot @Tone(w)" title="@title"><i style="@($"height:max(3px,{height}%)")"></i></span>
+                }
+            }
+        </div>
+        <div class="chart-axis"><span>@ShortDate(Weeks[0].Start)</span><span>@ShortDate(Weeks[^1].Start)</span></div>
+        @if (StravaBaseline is int strava && Weeks.FirstOrDefault(w => !w.Partial && w.Minutes > 0) is { } first)
+        {
+            <dl class="load-change" aria-label="@T("Change from your Strava training", "Változás a Strava-edzéseidhez képest")">
+                <div><dt>@T("Strava now", "Strava most")</dt><dd>@Time(strava)<small>@T("per week, last 4 weeks", "hetente, utolsó 4 hét")</small></dd></div>
+                <div><dt>@T("First full week", "Első teljes hét")</dt><dd>@Time(first.Minutes)<small>@Change(first.Minutes, strava)</small></dd></div>
+                <div><dt>@T("Peak week", "Csúcshét")</dt><dd>@Time(peak)<small>@Change(peak, strava)</small></dd></div>
+            </dl>
+        }
+        <dl class="season-facts">
+            <div><dt>@T("Last entered usual week", "Legutóbb megadott heti alap")</dt><dd>@(Baseline.HasValue ? Time(Baseline.Value) : "—")</dd></div>
+            <div><dt>@T("Peak training week", "Legterheltebb hét")</dt><dd>@Time(peak)</dd></div>
+            <div><dt>@T("Peak vs usual", "Eltérés a szokásostól")</dt><dd>@(Baseline is int b ? Delta(peak-b) : "—")</dd></div>
+        </dl>
+        <details class="week-breakdown">
+            <summary>@T("Every week: volume, change and long session", "Hétről hétre: terhelés, változás és leghosszabb edzés")</summary>
+            <p>@T("Minutes are scheduled time, not measured fatigue. Change compares with the previous week; the first row compares with your usual week. Partial weeks aren't full-week targets.",
+                "A perc a tervezett edzésidőt jelzi, nem a mért fáradtságot. A változás az előző héthez, az első sorban a megszokott hetedhez képest értendő. A tört hét nem teljes heti cél.")</p>
+            <ol>
+                @for (var index = 0; index < Weeks.Count; index++)
+                {
+                    var w = Weeks[index];
+                    var previous = index == 0 ? Baseline : Weeks[index-1].Minutes;
+                    <li>
+                        <span><strong>@Range(w)</strong><small>@Label(w)@(w.Partial ? T(" · partial week", " · tört hét") : "")</small></span>
+                        <span><strong>@Time(w.Minutes)</strong><small>@(previous is int prior ? Delta(w.Minutes-prior) : "—")</small></span>
+                        <span>@w.Sessions @T("sessions", "edzés")<small>@T("Longest", "Leghosszabb"): @Time(w.Longest)</small></span>
+                        @if (OnWeek.HasDelegate) { <button aria-label="@($"{T("Open week", "Hét megnyitása")}: {Range(w)}")" @onclick="() => OnWeek.InvokeAsync(w.Start)">→</button> }
+                    </li>
+                }
+            </ol>
+        </details>
+    </section>
+}
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<CycleWeek> Weeks { get; set; } = [];
+    [Parameter] public int? Baseline { get; set; }
+    [Parameter] public int? StravaBaseline { get; set; }
+    [Parameter] public EventCallback<DateTime> OnWeek { get; set; }
+    string Change(int minutes, int from) => from <= 0
+        ? T("new load", "új terhelés")
+        : $"{Delta(minutes - from)} · {(minutes >= from ? "+" : "−")}{Math.Abs((minutes - from) * 100 / from)}%";
+    string T(string en, string hu) => L.CurrentLanguage == "hu" ? hu : en;
+    string ShortDate(DateTime d) => d.ToString(T("d MMM", "MMM d."), System.Globalization.CultureInfo.GetCultureInfo(T("en-GB", "hu-HU")));
+    string Range(CycleWeek w) => ShortDate(w.Start);
+    string Time(int m) => $"{m} {T("min","perc")}";
+    string Delta(int d) => $"{(d > 0 ? "+" : "")}{Time(d)}";
+    static string Tone(CycleWeek w) => w.Race ? "race" : w.Recovery ? "recovery" : w.Phase?.ToString().ToLowerInvariant() ?? "off";
+    string Label(CycleWeek w) => Tone(w) switch {
+        "race" => T("Race week", "Versenyhét"), "recovery" => T("Recovery", "Könnyítés"),
+        "base" => T("Base", "Alapozás"), "build" => T("Build", "Építkezés"), "peak" => T("Race-specific", "Versenyspecifikus"),
+        "taper" => T("Taper", "Formába hozás"), _ => T("No training scheduled", "Nincs tervezett edzés") };
+}

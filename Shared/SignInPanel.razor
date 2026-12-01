@@ -1,0 +1,8 @@
+<section class="signin-panel">
+    <div><p>@Text</p><StravaConnect /></div>
+    <div class="signin-track" aria-hidden="true"></div>
+</section>
+
+@code {
+    [Parameter, EditorRequired] public string Text { get; set; } = "";
+}

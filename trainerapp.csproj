@@ -6,10 +6,11 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>TrainerApp</RootNamespace>
     <UserSecretsId>c735b444-f62a-47e2-8277-07616ee6eed9</UserSecretsId>
+    <DefaultItemExcludes>$(DefaultItemExcludes);tests\**</DefaultItemExcludes>
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Azure.AI.OpenAI" Version="2.*" />
+    <PackageReference Include="Microsoft.ApplicationInsights.AspNetCore" Version="3.2.0" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="9.0.0" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="9.0.0" />
   </ItemGroup>

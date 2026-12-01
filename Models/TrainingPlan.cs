@@ -5,6 +5,8 @@ public class TrainingPlan
     public int Id { get; set; }
     public int UserId { get; set; }
     public int GoalId { get; set; }
+    public bool ManualBaseline { get; set; }
+    public bool NeedsRebuild { get; set; }
     public string Name { get; set; } = string.Empty;
     public TrainingMethodology Methodology { get; set; } = TrainingMethodology.Polarized;
     public string? AiDescription { get; set; }
@@ -18,7 +20,7 @@ public class TrainingPlan
     public Goal Goal { get; set; } = null!;
     public List<Workout> Workouts { get; set; } = new();
 
-    public int TotalWeeks => (int)Math.Ceiling((EndDate - StartDate).TotalDays / 7.0);
+    public int TotalWeeks => ((EndDate.Date - StartDate.Date).Days + ((int)StartDate.DayOfWeek + 6) % 7) / 7 + 1;
 
     public string MethodologyDisplay => TrainingMethodologyInfo.GetDisplayName(Methodology);
 }

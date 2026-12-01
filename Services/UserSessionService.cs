@@ -1,13 +1,10 @@
 namespace TrainerApp.Services;
 
-/// <summary>
-/// Simple session state to track the logged-in user across Blazor circuits.
-/// </summary>
-public class UserSessionService
+public sealed class UserSessionService
 {
-    public int? CurrentUserId { get; set; }
-    public string? UserName { get; set; }
-    public string? ProfileImageUrl { get; set; }
+    internal StravaLogins.Login? Login { get; set; }
+    public int? CurrentUserId => Login is { Active: true } login ? login.UserId : null;
+    public string? UserName => IsLoggedIn ? Login!.Name : null;
     public bool IsLoggedIn => CurrentUserId.HasValue;
     public bool IsGeneratingPlan { get; set; }
 }

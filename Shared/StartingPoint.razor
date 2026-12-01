@@ -1,0 +1,185 @@
+@inject LocalizationService L
+
+@* The whole Strava picture behind the plan's starting week: every sport, what the race asks for, and how each habit is used. *@
+@if (History is { Activities: > 0 } h)
+{
+    var sport = Goal.SportType;
+    var mine = h.For(sport);
+    var full = h.Weeks.Take(h.Weeks.Count - 1).ToArray();
+    int active = full.Count(w => w.Total > 0);
+    int average = full.Length == 0 ? 0 : (int)Math.Round(full.Average(w => w.Total));
+    int total = h.Run.MinutesPerWeek + h.Ride.MinutesPerWeek + h.OtherMinutesPerWeek;
+    double otherSessions = h.CrossEntries.Count(e => e.Date > h.Today.AddDays(-28)) / 4d;
+    double sessions = h.Run.SessionsPerWeek + h.Ride.SessionsPerWeek + otherSessions;
+    int share = total == 0 ? 0 : (int)Math.Round(100d * mine.MinutesPerWeek / total);
+    var others = h.Mix.Where(m => m.Sport == null).Take(3).ToArray();
+    <section class="start-point" aria-labelledby="start-point-title">
+        <header class="start-head">
+            <span class="strava-mark">Strava · @T($"last {StravaHistory.PlanningWeeks} weeks", $"utolsó {StravaHistory.PlanningWeeks} hét") · @h.Activities @T("activities", "edzés")</span>
+            <h3 id="start-point-title">@T("Your full picture from Strava", "A teljes képed a Stravából")</h3>
+            <p class="start-verdict">@Verdict(total, average, share, active, full.Length, mine)</p>
+        </header>
+
+        <div class="start-tiles">
+            <div class="start-tile total">
+                <span>@T("All training", "Összes edzés")</span>
+                <b>@Hours(total)</b>
+                <small>@T("per week, last 4 weeks", "hetente, utolsó 4 hét") · @sessions.ToString("0.#", Culture) @T("sessions", "alkalom")</small>
+                <small>@T($"{StravaHistory.PlanningWeeks}-week average", $"{StravaHistory.PlanningWeeks} hetes átlag"): @Hours(average)</small>
+            </div>
+            @foreach (var (discipline, kind) in new[] { (h.Run, SportType.Run), (h.Ride, SportType.Ride) })
+            {
+                @if (discipline.Sessions > 0)
+                {
+                    <div class="start-tile @kind.ToString().ToLowerInvariant() @(kind == sport ? "goal-sport" : "")">
+                        <span>@(kind == SportType.Run ? T("Running", "Futás") : T("Cycling", "Kerékpár"))@(kind == sport ? T(" · your race", " · a versenyed") : "")</span>
+                        <b>@Hours(discipline.MinutesPerWeek)</b>
+                        <small>@(discipline.KmPerWeek > 0 ? $"{discipline.KmPerWeek.ToString("0.#", Culture)} km · " : "")@discipline.SessionsPerWeek.ToString("0.#", Culture) @T("sessions/week", "alkalom/hét")</small>
+                        <small>@T("longest", "leghosszabb") @(discipline.LongestKm > 0 ? $"{discipline.LongestKm.ToString("0.#", Culture)} km" : $"{discipline.LongestMinutes} {T("min", "perc")}") · @Speed(discipline)</small>
+                    </div>
+                }
+            }
+            @if (others.Length > 0)
+            {
+                <div class="start-tile other">
+                    <span>@T("Other sports", "Egyéb sport")</span>
+                    <b>@Hours(h.OtherMinutesPerWeek)</b>
+                    <small>@string.Join(" · ", others.Select(m => $"{CrossTrainingPatterns.Name(m.Cross ?? CrossSport.Other, Hu)} {m.Percent}%"))</small>
+                    <small>@T("share of all training time", "az összes edzésidőből")</small>
+                </div>
+            }
+        </div>
+
+        <div class="start-gap">
+            <h4>@T($"What a {RaceName} typically asks for", $"Mit kíván tipikusan egy {RaceName}")</h4>
+            <ul>
+                @foreach (var row in GapRows())
+                {
+                    <li class="@(row.Done ? "done" : "")">
+                        <span class="gap-label">@row.Label</span>
+                        <span class="gap-bar" role="img" aria-label="@($"{row.Now} → {row.Target}")"><i style="@Width(row.Ratio)"></i></span>
+                        <span class="gap-values"><b>@row.Now</b> → @row.Target</span>
+                    </li>
+                }
+            </ul>
+            <small>@T("Reference values for the peak weeks, not a starting point: the plan builds towards them gradually (about +10–12 % a week, every fourth week lighter).",
+                "Irányszámok a csúcshetekre, nem a kezdéshez: a terv fokozatosan közelít feléjük (hetente kb. +10–12%, minden negyedik hét könnyebb).")</small>
+        </div>
+
+        @if (UsedFor().ToArray() is { Length: > 0 } uses)
+        {
+            <div class="start-uses">
+                <h4>@T("How the plan uses the rest of your training", "A tervben így számolunk a többi edzéseddel")</h4>
+                <ul>
+                    @foreach (var (icon, title, text) in uses)
+                    {
+                        <li><span class="use-icon" aria-hidden="true">@icon</span><span><b>@title</b> <small>@text</small></span></li>
+                    }
+                </ul>
+            </div>
+        }
+        @ChildContent
+        <details class="history-disclosure start-detail">
+            <summary>@T("Detailed analysis: weekly chart, intensity, recurring sessions", "Részletes elemzés: heti grafikon, intenzitás, ismétlődő edzések")</summary>
+            <StravaHistoryPanel History="h" Sport="sport" />
+        </details>
+    </section>
+}
+
+@code {
+    [Parameter, EditorRequired] public StravaHistory? History { get; set; }
+    [Parameter, EditorRequired] public Goal Goal { get; set; } = default!;
+    [Parameter] public TimeSpan? GoalTime { get; set; }
+    [Parameter] public RunBenchmark? Best { get; set; }
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    bool Hu => L.CurrentLanguage == "hu";
+    string T(string en, string hu) => Hu ? hu : en;
+    System.Globalization.CultureInfo Culture => System.Globalization.CultureInfo.GetCultureInfo(Hu ? "hu-HU" : "en-GB");
+    static string Width(double ratio) => $"width:{Math.Clamp(ratio * 100, 3, 100).ToString("F0", System.Globalization.CultureInfo.InvariantCulture)}%";
+
+    static string Cap(string s) => s.Length == 0 ? s : char.ToUpperInvariant(s[0]) + s[1..];
+    string Hours(int minutes) => minutes < 60 ? $"{minutes} {T("min", "perc")}"
+        : minutes % 60 == 0 ? $"{minutes / 60} {T("h", "óra")}" : $"{minutes / 60} {T("h", "óra")} {minutes % 60} {T("min", "perc")}";
+
+    string Speed(DisciplineHistory d) => d switch
+    {
+        { PaceSecondsPerKm: int p } => $"{p / 60}:{p % 60:00} /km",
+        { SpeedKmh: double v } => $"{v.ToString("0.0", Culture)} km/h",
+        _ => ""
+    };
+
+    string RaceName => (Goal.SportType, Goal.TargetDistanceKm) switch
+    {
+        (SportType.Run, >= 42) => T("marathon", "maraton"),
+        (SportType.Run, >= 21) and (SportType.Run, < 21.2) => T("half marathon", "félmaraton"),
+        (SportType.Run, var km) => T($"{km.ToString("0.#", Culture)} km run", $"{km.ToString("0.#", Culture)} km-es futás"),
+        (_, var km) => T($"{km.ToString("0.#", Culture)} km ride", $"{km.ToString("0.#", Culture)} km-es kerékpáros táv")
+    };
+
+    string Verdict(int total, int average, int share, int active, int weeks, DisciplineHistory mine)
+    {
+        string trend = average == 0 ? "" : total > average * 1.15
+            ? T(" and rising", ", emelkedő terheléssel")
+            : total < average * .85 ? T(", lower than your longer-term average", ", a hosszabb távú átlagodnál kevesebbet") : T(", steadily", ", egyenletesen");
+        string sportName = Goal.SportType == SportType.Run ? T("running", "futás") : T("cycling", "kerékpár");
+        string first = T($"You train {Hours(total)} a week{trend}; {share}% of it is {sportName}. You were active in {active} of the last {weeks} weeks.",
+            $"Hetente {Hours(total)} edzel{trend}; ennek {share}%-a {sportName}. Az utolsó {weeks} hétből {active} héten mozogtál.");
+        string second = mine.Recent
+            ? T(" Your other sports count as aerobic base and load, so the plan starts from your whole week, not just one sport.",
+                " A többi sportod is alapnak és terhelésnek számít, ezért a terv a teljes hetedből indul, nem csak egy sportágból.")
+            : T($" There's no recent {sportName} in your log, so the plan starts carefully from your general fitness.",
+                $" A naplódban nincs friss {sportName}, ezért a terv óvatosan, az általános edzettségedből indul.");
+        return first + second;
+    }
+
+    sealed record GapRow(string Label, string Now, string Target, double Ratio, bool Done);
+
+    IEnumerable<GapRow> GapRows()
+    {
+        var g = Goal;
+        bool run = g.SportType == SportType.Run;
+        double pace = LongRunLadder.Pace(g, GoalTime, Best);
+        double peak = LongRunLadder.Peak(g, pace);
+        if (run)
+        {
+            double now = g.LongestKm is double km && km > 0 ? km : (g.LongestMinutes ?? 0) * 60 / pace;
+            yield return new(T("Long run", "Hosszú futás"), $"{now.ToString("0.#", Culture)} km", $"{peak.ToString("0.#", Culture)} km", now / peak, now >= peak);
+        }
+        else
+        {
+            int now = g.LongestMinutes ?? 0;
+            yield return new(T("Long ride", "Hosszú tekerés"), Hours(now), Hours((int)peak), now / peak, now >= peak);
+        }
+        int weekly = g.WeeklyMinutes ?? 0, typical = PlanPhases.DistanceMinutes(g);
+        yield return new(run ? T("Running per week", "Futás hetente") : T("Cycling per week", "Kerékpár hetente"),
+            Hours(weekly), "~" + Hours(typical), weekly / (double)typical, weekly >= typical);
+        int sessions = g.UsualSessions ?? 0, frequency = PlanPhases.TargetFrequency(g);
+        yield return new(T("Sessions per week", "Alkalom hetente"), sessions.ToString(), frequency.ToString(), sessions / (double)frequency, sessions >= frequency);
+    }
+
+    IEnumerable<(string Icon, string Title, string Text)> UsedFor()
+    {
+        var h = History!;
+        foreach (var r in h.Routines)
+            yield return ("📌", $"{CrossTrainingPatterns.Name(r.Slot.Sport, Hu)} · {Day(r.Slot.Day)} {r.Slot.Minutes} {T("min", "perc")}",
+                T($"{Cap(CrossTrainingPatterns.EffortLabel(r.Slot.Effort, false))} load, {CrossTrainingPatterns.RunEquivalent(r.Slot.Minutes, r.Slot.Effort, false)}. Kept as a fixed session; if it crowds out key runs the plan makes it less frequent, never shorter.",
+                    $"{Cap(CrossTrainingPatterns.EffortLabel(r.Slot.Effort, true))} terhelés, {CrossTrainingPatterns.RunEquivalent(r.Slot.Minutes, r.Slot.Effort, true)}. Fix edzésként marad; ha kiszorítaná a kulcsedzéseket, ritkábban lesz, de rövidebb soha."));
+        var other = h.Other(Goal.SportType);
+        if (other.Sessions > 0 && other.MinutesPerWeek > 0)
+            yield return (Goal.SportType == SportType.Run ? "🚴" : "🏃",
+                Goal.SportType == SportType.Run ? T($"Cycling · {Hours(other.MinutesPerWeek)} a week", $"Kerékpár · heti {Hours(other.MinutesPerWeek)}") : T($"Running · {Hours(other.MinutesPerWeek)} a week", $"Futás · heti {Hours(other.MinutesPerWeek)}"),
+                T("Stays in the plan as aerobic cross-training on easy days, with a heart-rate range.", "Könnyű napokon állóképességi keresztedzésként marad a tervben, pulzustartománnyal."));
+        foreach (var s in h.Seasonal)
+            yield return ("🗓️", $"{s.Name(Hu)} · {s.Months(Hu)}", T("Seasonal habit: mixed into easy days in these months.", "Szezonális szokás: ezekben a hónapokban könnyű napokra kerül."));
+        if (h.ClubDay is int club && Goal.SportType == SportType.Run)
+            yield return ("👟", T($"Run club · {Day(club)}", $"Futóklub · {Day(club)}"), T("Marked as an interval session; the coach sets its content.", "Intervallumedzésként jelöljük; a tartalmát az edző adja."));
+        if (Best is { } best && Goal.SportType == SportType.Run)
+            yield return ("⏱️", T($"Pace reference · {best.Km.ToString("0.#", Culture)} km in {TrainingTargets.Time(TimeSpan.FromSeconds(best.Seconds))}", $"Tempóalap · {best.Km.ToString("0.#", Culture)} km {TrainingTargets.Time(TimeSpan.FromSeconds(best.Seconds))} alatt"),
+                T("Easy, long and tempo paces are checked against it.", "A könnyű, hosszú és tempós futások tempóját ehhez is igazítjuk."));
+        if (h.MaxHeartRate is int hr)
+            yield return ("❤️", T($"Maximum heart rate · {hr}", $"Maximális pulzus · {hr}"), T("Heart-rate ranges for every session are calculated from it.", "Ebből számoljuk minden edzés pulzustartományát."));
+    }
+
+    string Day(int i) => (Hu ? new[] { "hétfő", "kedd", "szerda", "csütörtök", "péntek", "szombat", "vasárnap" } : SchedulePreferences.DayNames)[i];
+}

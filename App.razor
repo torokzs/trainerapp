@@ -1,12 +1,22 @@
-﻿<Router AppAssembly="@typeof(App).Assembly">
+@inject LocalizationService L
+
+<Router AppAssembly="@typeof(App).Assembly">
     <Found Context="routeData">
         <RouteView RouteData="@routeData" DefaultLayout="@typeof(MainLayout)" />
         <FocusOnNavigate RouteData="@routeData" Selector="h1" />
     </Found>
     <NotFound>
-        <PageTitle>Not found</PageTitle>
+        <PageTitle>@(L.CurrentLanguage == "hu" ? "Nincs ilyen oldal" : "Page not found") — TrainerApp</PageTitle>
         <LayoutView Layout="@typeof(MainLayout)">
-            <p role="alert">Sorry, there's nothing at this address.</p>
+            <section class="diary settings-section">
+                <h1>@(L.CurrentLanguage == "hu" ? "Nincs ilyen oldal." : "Page not found.")</h1>
+                <a class="diary-link" href="/">@(L.CurrentLanguage == "hu" ? "Vissza az edzésnaptárhoz" : "Back to the training calendar") →</a>
+            </section>
         </LayoutView>
     </NotFound>
 </Router>
+
+@code {
+    [Parameter] public string Language { get; set; } = "en";
+    protected override void OnParametersSet() => L.CurrentLanguage = Language == "hu" ? "hu" : "en";
+}

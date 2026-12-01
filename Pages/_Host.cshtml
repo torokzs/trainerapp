@@ -4,21 +4,20 @@
 @addTagHelper *, Microsoft.AspNetCore.Mvc.TagHelpers
 
 <!DOCTYPE html>
-<html lang="en">
+<html lang="@(Request.Cookies["Lang"] == "hu" ? "hu" : "en")">
 <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <base href="~/" />
-    <link rel="stylesheet" href="css/bootstrap/bootstrap.min.css" />
-    <link href="css/site.css" rel="stylesheet" />
-    <link href="trainerapp.styles.css" rel="stylesheet" />
-    <link rel="icon" type="image/png" href="favicon.png"/>
+    <link rel="stylesheet" href="~/css/bootstrap/bootstrap.min.css" asp-append-version="true" />
+    <link href="~/css/site.css" rel="stylesheet" asp-append-version="true" />
+    <link rel="icon" type="image/svg+xml" href="~/art/brand.svg" asp-append-version="true" />
     <link rel="manifest" href="manifest.json" />
-    <meta name="theme-color" content="#0d6efd" />
+    <meta name="theme-color" content="#202327" />
     <component type="typeof(HeadOutlet)" render-mode="ServerPrerendered" />
 </head>
 <body>
-    <component type="typeof(App)" render-mode="ServerPrerendered" />
+    <component type="typeof(App)" render-mode="ServerPrerendered" param-Language="@(Request.Cookies["Lang"] == "hu" ? "hu" : "en")" />
 
     <div id="blazor-error-ui">
         <environment include="Staging,Production">

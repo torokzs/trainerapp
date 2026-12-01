@@ -1,86 +1,147 @@
-﻿@inherits LayoutComponentBase
+@inherits LayoutComponentBase
+@implements IDisposable
 @inject UserSessionService Session
 @inject LocalizationService L
-@inject IDbContextFactory<AppDbContext> DbFactory
-@inject IHttpContextAccessor HttpContextAccessor
-
-@inject NavigationManager NavigationManager
+@inject AuthenticationStateProvider Authentication
+@inject StravaLogins Logins
+@inject NavigationManager Navigation
+@inject AppTelemetry Telemetry
+@inject GiftService Gifts
 
 <PageTitle>TrainerApp</PageTitle>
 
-<div class="page">
-    <div class="sidebar">
-        <NavMenu IsLoggedIn="@Session.IsLoggedIn" UserName="@Session.UserName" L="@L"
-                 HasActivities="@hasActivities" HasPlans="@hasPlans" IsGenerating="@Session.IsGeneratingPlan" />
+@if (!ready)
+{
+    <p class="p-3" role="status">@L["LoadingData"]</p>
+}
+else
+{
+    <div class="@PageClass">
+        @if (GiftOn)
+        {
+            <GiftSky Winter="winter" />
+        }
+        <NavMenu IsLoggedIn="@Session.IsLoggedIn" IsGenerating="@Session.IsGeneratingPlan">
+                <nav aria-label="@(Hu ? "Nyelv" : "Language")" class="language-switch">
+                    <a href="@LanguageLink("en")" target="_top" lang="en" aria-current="@(Hu ? null : "true")">EN</a>
+                    <a href="@LanguageLink("hu")" target="_top" lang="hu" aria-current="@(Hu ? "true" : null)">HU</a>
+                </nav>
+        </NavMenu>
+        <main id="main-content">
+            <article class="content workspace" @key="Session.CurrentUserId">
+                <SectionOutlet SectionName="planning-navigation" />
+                @if (GiftOn)
+                {
+                    <GiftNote State="gift" UserId="Session.Login!.UserId" Winter="winter" />
+                }
+                @if (sessionEnded && !Session.IsLoggedIn)
+                {
+                    <p class="alert alert-info" role="status">@(Hu ? "A munkameneted véget ért. A folytatáshoz kapcsolódj újra a Stravához." : "Your session ended. Reconnect with Strava to continue.")</p>
+                }
+                <TrackedErrorBoundary @ref="boundary">
+                    <ChildContent>@Body</ChildContent>
+                    <ErrorContent>
+                        <section class="page-failure" role="alert">
+                            <h2>@(Hu ? "Hoppá, ez most nem sikerült" : "Something went wrong")</h2>
+                            <p>@(Hu ? "A hibát rögzítettük, hogy javítani tudjuk. Az adataid biztonságban vannak." : "We logged the error so it can be fixed. Your data is safe.")</p>
+                            <button type="button" class="btn btn-primary" @onclick="Recover">@(Hu ? "Újrapróbálom" : "Try again")</button>
+                        </section>
+                    </ErrorContent>
+                </TrackedErrorBoundary>
+            </article>
+        </main>
     </div>
-
-    <main>
-        <div class="top-row px-4 d-flex justify-content-end align-items-center">
-            <span class="me-2">
-                <a href="javascript:void(0)" @onclick='() => SwitchLanguage("en")' class="text-decoration-none @(L.CurrentLanguage == "en" ? "border border-2 border-primary rounded" : "")" title="English" style="padding:2px;">
-                    <img src="https://flagcdn.com/w40/gb.png" alt="EN" style="width:24px;height:16px;" />
-                </a>
-                <a href="javascript:void(0)" @onclick='() => SwitchLanguage("hu")' class="text-decoration-none @(L.CurrentLanguage == "hu" ? "border border-2 border-primary rounded" : "")" title="Magyar" style="padding:2px;">
-                    <img src="https://flagcdn.com/w40/hu.png" alt="HU" style="width:24px;height:16px;" />
-                </a>
-            </span>
-            @if (Session.IsLoggedIn)
-            {
-                <span class="me-3">
-                    @if (!string.IsNullOrEmpty(Session.ProfileImageUrl))
-                    {
-                        <img src="@Session.ProfileImageUrl" alt="Profile" class="rounded-circle me-1" style="width:28px;height:28px;" />
-                    }
-                    @Session.UserName
-                </span>
-                <a href="/strava/logout" class="btn btn-outline-light btn-sm">@L["Logout"]</a>
-                <a href="/strava/switch" class="btn btn-outline-warning btn-sm ms-1" title="Switch to a different Strava account">🔄 @L["Switch"]</a>
-            }
-            else
-            {
-                <a href="/strava/login" class="btn btn-warning btn-sm fw-bold">
-                    @L["ConnectStrava"]
-                </a>
-            }
-        </div>
-
-        <article class="content px-4">
-            @Body
-        </article>
-    </main>
-</div>
+}
 
 @code {
-    private bool hasActivities;
-    private bool hasPlans;
+    private bool ready, disposed, sessionEnded;
+    private int revision;
+    private CancellationTokenRegistration loginEnded;
+    private bool Hu => L.CurrentLanguage == "hu";
+    private string PageClass => !GiftOn ? "page" : winter ? "page gift-on gift-winter" : "page gift-on";
+    private TrackedErrorBoundary? boundary;
+    private bool pageTracked, giftTracked;
+    // The gift layer is an optional extra: if it cannot load, the app simply runs without it.
+    private GiftState? gift;
+    private readonly bool winter = GiftContent.IsWinter(GiftContent.Today(DateTime.UtcNow));
+    private bool GiftOn => gift is { Enabled: true } && Session.Login != null;
 
-    protected override async Task OnInitializedAsync()
+    protected override Task OnInitializedAsync()
     {
-        var httpContext = HttpContextAccessor?.HttpContext;
-        if (httpContext != null)
-        {
-            if (httpContext.Request.Cookies.TryGetValue("Lang", out var lang))
-                L.CurrentLanguage = lang;
+        Authentication.AuthenticationStateChanged += OnIdentityChanged;
+        Navigation.LocationChanged += OnLocationChanged;
+        return InitializeAsync(Authentication.GetAuthenticationStateAsync());
+    }
 
-            if (httpContext.Request.Cookies.TryGetValue("UserId", out var userIdStr)
-                && int.TryParse(userIdStr, out var userId))
+    private void OnLocationChanged(object? sender, LocationChangedEventArgs e)
+    {
+        Telemetry.PageView(new Uri(e.Location).AbsolutePath);
+        // A failed page must not block the next one.
+        _ = InvokeAsync(() => boundary?.Recover());
+    }
+
+    private void Recover()
+    {
+        Telemetry.Event("PageRecovered", ("page", AppTelemetry.NormalizePath(new Uri(Navigation.Uri).AbsolutePath)));
+        boundary?.Recover();
+    }
+
+    private void OnIdentityChanged(Task<AuthenticationState> state) =>
+        _ = InvokeAsync(async () => { await InitializeAsync(state); if (!disposed) StateHasChanged(); });
+
+    private async Task InitializeAsync(Task<AuthenticationState> state)
+    {
+        var current = ++revision;
+        ready = false;
+        var principal = (await state).User;
+        if (disposed || current != revision) return;
+        loginEnded.Dispose();
+        var login = Logins.Resolve(principal);
+        Session.Login = login;
+        if (login != null) sessionEnded = false;
+        gift = null;
+        if (login != null)
+        {
+            try { gift = await Gifts.GetAsync(login.UserId); }
+            catch (Exception e) { Telemetry.Exception(e, "GiftLoad"); }
+            if (disposed || current != revision) return;
+        }
+        if (login != null)
+            loginEnded = login.Ended.Register(() => _ = InvokeAsync(() =>
             {
-                using var db = await DbFactory.CreateDbContextAsync();
-                var user = await db.Users.FindAsync(userId);
-                if (user != null)
+                if (!disposed && ReferenceEquals(Session.Login, login))
                 {
-                    Session.CurrentUserId = user.Id;
-                    Session.UserName = $"{user.FirstName} {user.LastName}";
-                    Session.ProfileImageUrl = user.ProfileImageUrl;
-                    hasActivities = await db.Activities.AnyAsync(a => a.UserId == user.Id);
-                    hasPlans = await db.TrainingPlans.AnyAsync(p => p.UserId == user.Id);
+                    Session.Login = null;
+                    sessionEnded = true;
+                    Session.IsGeneratingPlan = false;
+                    StateHasChanged();
                 }
-            }
+            }));
+        ready = true;
+    }
+
+    // Prerendering never runs OnAfterRender, so each visit is counted once, by the live circuit, with its user ID.
+    protected override void OnAfterRender(bool firstRender)
+    {
+        if (pageTracked || !ready) return;
+        pageTracked = true;
+        Telemetry.PageView(new Uri(Navigation.Uri).AbsolutePath);
+        if (Session.Login != null) Telemetry.Event("SessionStarted", ("language", L.CurrentLanguage));
+        if (GiftOn && !giftTracked)
+        {
+            giftTracked = true;
+            Telemetry.Event("GiftShown", ("welcomed", gift!.Welcomed), ("winter", winter));
         }
     }
 
-    private void SwitchLanguage(string lang)
+    private string LanguageLink(string language) =>
+        $"/set-language/{language}?returnUrl={Uri.EscapeDataString(new Uri(Navigation.Uri).AbsolutePath)}";
+
+    public void Dispose()
     {
-        NavigationManager.NavigateTo($"/set-language/{lang}", forceLoad: true);
+        disposed = true;
+        Authentication.AuthenticationStateChanged -= OnIdentityChanged;
+        Navigation.LocationChanged -= OnLocationChanged;
+        loginEnded.Dispose();
     }
 }

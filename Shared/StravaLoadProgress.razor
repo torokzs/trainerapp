@@ -1,0 +1,16 @@
+@inject LocalizationService L
+
+<div class="strava-load">
+    <label>
+        <span role="status">@Label</span>
+        <progress max="@StravaHistory.PlanningWeeks" value="@(WeeksRead > 0 ? WeeksRead : null)"></progress>
+    </label>
+</div>
+
+@code {
+    [Parameter] public int? WeeksRead { get; set; }
+    [Parameter] public string? Text { get; set; }
+    private string Label => Text ?? (L.CurrentLanguage == "hu"
+        ? (WeeksRead > 0 ? $"Strava-előzmények · {WeeksRead}/{StravaHistory.PlanningWeeks} hét beolvasva" : $"Az utolsó {StravaHistory.PlanningWeeks} hét betöltése a Stravából…")
+        : (WeeksRead > 0 ? $"Strava history · {WeeksRead}/{StravaHistory.PlanningWeeks} weeks read" : $"Loading the last {StravaHistory.PlanningWeeks} weeks from Strava…"));
+}

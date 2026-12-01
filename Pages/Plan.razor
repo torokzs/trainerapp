@@ -1,466 +1,558 @@
+@page "/"
 @page "/plan"
-@inject UserSessionService Session
-@inject LocalizationService L
-@inject IDbContextFactory<AppDbContext> DbFactory
+@inherits DiaryPageBase
+@using System.Globalization
+@inject NavigationManager Nav
+@inject ILogger<Plan> Log
+@inject AppTelemetry Telemetry
+@inject TrainingPlanGenerator Planner
+@inject StravaHistoryService History
 
-<PageTitle>@L["TrainingPlan"] — TrainerApp</PageTitle>
+<PageTitle>@T("Training calendar", "Edzésnaptár") — TrainerApp</PageTitle>
 
-<h2>@L["TrainingPlanTitle"]</h2>
-
-@if (!Session.IsLoggedIn)
-{
-    <p>@L["PleaseConnect"]</p>
-}
-else if (isLoading)
-{
-    <p><em>@L["LoadingPlan"]</em></p>
-}
-else if (!plans.Any())
-{
-    <div class="alert alert-info">
-        @L["NoPlanYet"] <a href="/goals">@L["SetGoalLink"]</a> @L["AndGenerate"]
-    </div>
-}
-else
-{
-    var activePlan = selectedPlan ?? plans.FirstOrDefault();
-    var displayWorkouts = selectedPlanId == null
-        ? plans.SelectMany(p => p.Workouts).ToList()
-        : activePlan?.Workouts?.ToList() ?? new List<Workout>();
-
-    @if (plans.Count > 1)
+<div class="diary calendar-page" lang="@L.CurrentLanguage">
+    <header class="diary-heading">
+        <div><h1>@T("Training calendar", "Edzésnaptár")</h1>
+            @if (plans.Count > 0) { <p>@T("Open a session to see its purpose and targets.", "Az edzés célját és leírását a Részletek alatt találod.")</p> }
+        </div>
+        @if (plans.Count>0){<a class="diary-link" href="@($"{new Uri(Nav.Uri).PathAndQuery}#season")">@T("Season & coaching notes","Teljes időszak és edzői magyarázat") ↓</a>}
+    </header>
+    @if (Session.IsLoggedIn && Connected == "1") { <ConnectionReceipt /> }
+    @if (!Session.IsLoggedIn)
     {
-        <div class="mb-3">
-            <div class="btn-group btn-group-sm">
-                <button class="btn @(selectedPlanId == null ? "btn-primary" : "btn-outline-primary")"
-                        @onclick="() => SelectPlan(null)">@L["All"] (@plans.Count)</button>
-                @foreach (var p in plans)
-                {
-                    <button class="btn @(selectedPlanId == p.Id ? "btn-primary" : "btn-outline-primary")"
-                            @onclick="() => SelectPlan(p.Id)">
-                        @(p.Goal?.SportType == SportType.Run ? "🏃" : "🚴") @p.Goal?.Name
-                    </button>
-                }
+        @if (LoginError != null)
+        {
+            <p class="diary-error" role="alert">@(LoginError == "rate_limited"
+                ? T("Sign-in is temporarily unavailable. Please try again later.", "A bejelentkezés átmenetileg nem érhető el. Próbáld újra később!")
+                : T("Sign-in didn't finish. Please reconnect.", "A bejelentkezés nem fejeződött be. Csatlakozz újra!"))</p>
+        }
+        <CalendarChecklist Setup="setup" />
+    }
+    else if (!ready && !loadError)
+    {
+        <p role="status">@L["LoadingPlan"]</p>
+    }
+    else if (loadError)
+    {
+        <p role="alert" class="diary-error">@T("We couldn't load this week.", "Nem sikerült betölteni ezt a hetet.")</p>
+        <button type="button" class="diary-button" disabled="@busy" @onclick="() => LoadWeekAsync(requestedWeek)">@T("Try again", "Újra")</button>
+    }
+    else if (needsRebuild)
+    {
+        <section class="settings-section"><h2>@T("Rebuild your calendar for the updated goal", "Készíts új naptárt a módosított adatokkal")</h2>
+            @if(setup.Race is {} target){ <p>@Sport(target.SportType) · @target.TargetDistanceKm.ToString("0.###",Culture) km · @target.EventDate.ToString("yyyy-MM-dd")</p> }
+            <p>@T("The previous sessions and coaching note no longer describe your current inputs. Completed sessions are kept.", "A korábbi beosztás és edzői magyarázat már nem a mostani adatokhoz tartozik. A teljesített edzéseid megmaradnak.")</p>
+            <a class="diary-button" href="@CalendarSetup.Path(setup.NextStep)">@T("Continue planning", "Tervezés folytatása") →</a>
+        </section>
+    }
+    else if (plans.Count == 0)
+    {
+        <CalendarChecklist Setup="setup" SignedIn="true" />
+    }
+    else
+    {
+        var days = weekWorkouts.Where(w => selectedId is null || w.TrainingPlanId == selectedId).ToLookup(w => w.ScheduledDate.Date);
+        var visiblePlans = plans.Where(p => selectedId is null || p.Id == selectedId);
+        var total = visiblePlans.Sum(p => p.Total);
+        var done = visiblePlans.Sum(p => p.Completed);
+        <div class="calendar-controls">
+            <div class="goal-filter">
+                <label for="calendar-goal">@T("Goal", "Cél")</label>
+                <select id="calendar-goal" class="form-select" @bind="selectedId" disabled="@(busy || editing is not null)">
+                    <option value="">@T("All goals", "Minden cél")</option>
+                    @foreach (var p in plans)
+                    {
+                        <option value="@p.Id">@p.Name · @Sport(p.SportType)</option>
+                    }
+                </select>
+            </div>
+            <div class="plan-progress">
+                <label for="plan-progress">@T("Plan progress", "A terv teljesítése")</label>
+                <span>@done / @total @T("sessions", "edzés")</span>
+                <progress id="plan-progress" max="@Math.Max(1, total)" value="@done"></progress>
             </div>
         </div>
-    }
-
-    @if (activePlan != null)
-    {
-        @if (selectedPlanId != null || plans.Count == 1)
+        <div class="week-toolbar">
+            <h2 tabindex="-1" @ref="weekHeading" aria-live="polite">@WeekLabel()</h2>
+            <nav aria-label="@T("Week navigation", "Hetek közötti navigáció")">
+                <GuardedButton class="week-arrow" aria-label="@T("Previous week", "Előző hét")" Reason="@(WeekBusyReason ?? (weekStart.Year<=2 ? WeekRangeReason : null))" OnClick="() => LoadWeekAsync(weekStart.AddDays(-7))">←</GuardedButton>
+                <GuardedButton Reason="@(WeekBusyReason ?? (weekStart==Monday(DateTime.Today) ? T("Already showing this week.","Már az aktuális hetet látod.") : null))" OnClick="() => LoadWeekAsync(Monday(DateTime.Today))">@T("This week", "Ez a hét")</GuardedButton>
+                <GuardedButton class="week-arrow" aria-label="@T("Next week", "Következő hét")" Reason="@(WeekBusyReason ?? (weekStart.Year>=9998 ? WeekRangeReason : null))" OnClick="() => LoadWeekAsync(weekStart.AddDays(7))">→</GuardedButton>
+            </nav>
+        </div>
+        <details class="month-picker">
+            <summary>@T("Jump to a week by date", "Ugrás egy hétre dátum alapján")</summary>
+            <label>@T("Open the week containing", "A kiválasztott nap hete")
+                <input type="date" class="form-control" value="@IsoDate(weekStart)" disabled="@(busy || editing is not null)" @onchange="PickDate" /></label>
+        </details>
+        @foreach (var group in days.SelectMany(d => d).GroupBy(w => w.TrainingPlanId))
         {
-            <div class="card mb-3">
-                <div class="card-body">
-                    <div class="row">
-                        <div class="col-md-3">
-                            <h6 class="text-muted">@L["Plan"]</h6>
-                            <strong>@activePlan.Name</strong>
+            var anchor = group.OrderByDescending(w => w.WorkoutType == WorkoutType.Race).ThenByDescending(w => w.Phase).First();
+            <p class="week-focus"><strong>@(visiblePlans.Count() > 1 ? plans.First(p => p.Id == group.Key).Name : T("This week's focus", "A hét célja"))</strong> · @WeekFocus(anchor)</p>
+        }
+        <p role="status" class="diary-status">@notice</p>
+        @if (editing is not null)
+        {
+            <section class="workout-editor">
+                <h2 tabindex="-1" @ref="editorHeading">@T("Edit workout", "Edzés szerkesztése")</h2>
+                <p>@WorkoutTitle(editing) · @DateLabel(editing.ScheduledDate, "dddd, d MMM", "MMM d., dddd")</p>
+                <form @onsubmit="SaveEditAsync" @onsubmit:preventDefault>
+                    <fieldset disabled="@busy">
+                        <legend class="visually-hidden">@T("Workout details", "Edzésadatok")</legend>
+                        <div class="editor-fields">
+                            <label>@T("Duration (minutes)", "Időtartam (perc)")
+                                <input class="form-control" type="number" min="1" max="10080" step="1" required="@NeedsDuration(editing)" @bind="editMinutes" />
+                            </label>
+                            <label>@T("Distance (km)", "Táv (km)")
+                                <input class="form-control" type="number" min="0" step="any" @bind="editKm" />
+                            </label>
+                            <label>@(editing.SportType == SportType.Run ? T("Target pace", "Céltempó") : T("Target (speed or heart rate)", "Cél (sebesség vagy pulzus)"))
+                                <input class="form-control" type="text" maxlength="120" @bind="editPace" />
+                            </label>
                         </div>
-                        <div class="col-md-2">
-                            <h6 class="text-muted">@L["Methodology"]</h6>
-                            @activePlan.MethodologyDisplay
+                        <label>@T("Session notes", "Edzésleírás")
+                            <textarea class="form-control" rows="3" maxlength="4000" required="@(editing.WorkoutType != WorkoutType.Rest)" @bind="editDescription"></textarea>
+                        </label>
+                        <div class="editor-actions">
+                            <button type="submit" class="diary-button">@T("Save changes", "Módosítások mentése")</button>
+                            <button type="button" class="diary-button secondary" @onclick="CloseEdit">@L["Cancel"]</button>
                         </div>
-                        <div class="col-md-2">
-                            <h6 class="text-muted">@L["Start"]</h6>
-                            @activePlan.StartDate.ToString("MMM dd, yyyy")
-                        </div>
-                        <div class="col-md-1">
-                            <h6 class="text-muted">@L["End"]</h6>
-                            @activePlan.EndDate.ToString("MMM dd")
-                        </div>
-                        <div class="col-md-1">
-                            <h6 class="text-muted">@L["Weeks"]</h6>
-                            @activePlan.TotalWeeks
-                        </div>
-                        <div class="col-md-3">
-                            <h6 class="text-muted">@L["Progress"]</h6>
-                            @{
-                                var completed = activePlan.Workouts.Count(w => w.IsCompleted);
-                                var total = activePlan.Workouts.Count(w => w.WorkoutType != WorkoutType.Rest);
-                                var pct = total > 0 ? (completed * 100 / total) : 0;
-                            }
-                            <div class="progress">
-                                <div class="progress-bar bg-success" style="width: @pct%">@pct%</div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            @* ── Phase Overview ── *@
-            var phaseGroups = displayWorkouts
-                .Where(w => w.WorkoutType != WorkoutType.Rest)
-                .GroupBy(w => w.Phase)
-                .OrderBy(g => g.Key)
-                .ToList();
-            @if (phaseGroups.Any())
+                    </fieldset>
+                </form>
+            </section>
+        }
+        <div class="week-agenda" aria-busy="@(busy ? "true" : "false")">
+            @for (int i = 0; i < 7; i++)
             {
-                <div class="card mb-3 border-0 bg-light">
-                    <div class="card-body py-2">
-                        <div class="d-flex gap-3 flex-wrap align-items-center">
-                            <strong class="small">@L["PhaseOverview"]:</strong>
-                            @foreach (var pg in phaseGroups)
-                            {
-                                var phaseWeeks = displayWorkouts.Where(w => w.Phase == pg.Key).Select(w => w.WeekNumber).Distinct().OrderBy(n => n).ToList();
-                                var phBadge = pg.Key switch
-                                {
-                                    TrainingPhase.Base => "bg-light text-dark border",
-                                    TrainingPhase.Build => "bg-warning text-dark",
-                                    TrainingPhase.Peak => "bg-danger",
-                                    TrainingPhase.Taper => "bg-success",
-                                    _ => "bg-secondary"
-                                };
-                                <span class="badge @phBadge">
-                                    @pg.Key W@(phaseWeeks.First())–@(phaseWeeks.Last())
-                                    (@pg.Count() @L["sessions"])
-                                </span>
-                            }
-                            <span class="small text-muted ms-auto">
-                                @L["TotalDistance"]: @displayWorkouts.Sum(w => w.TargetDistanceKm ?? 0).ToString("F0") km
-                            </span>
-                        </div>
-                    </div>
-                </div>
-            }
-
-            @* ── Weekly Volume Progression ── *@
-            var weeklyVolumes = displayWorkouts
-                .GroupBy(w => w.WeekNumber)
-                .OrderBy(g => g.Key)
-                .Select(g => new { Week = g.Key, Km = g.Sum(w => w.TargetDistanceKm ?? 0), Phase = g.First().Phase })
-                .ToList();
-            var maxVolume = weeklyVolumes.Any() ? weeklyVolumes.Max(v => v.Km) : 1;
-            @if (weeklyVolumes.Any() && maxVolume > 0)
-            {
-                <div class="card mb-3">
-                    <div class="card-header py-1 d-flex justify-content-between">
-                        <small class="fw-bold">@L["WeeklyVolume"]</small>
-                        <button class="btn btn-sm btn-link p-0" @onclick="() => showVolumeChart = !showVolumeChart">
-                            @(showVolumeChart ? L["Hide"] : L["Show"])
-                        </button>
-                    </div>
-                    @if (showVolumeChart)
+                var day = weekStart.AddDays(i);
+                var isToday = day == DateTime.Today;
+                var reserved = CrossOn(visiblePlans,day);
+                <section class="agenda-day @(isToday ? "current-day" : null)">
+                    <h3>
+                        <time datetime="@IsoDate(day)" aria-current="@(isToday ? "date" : null)">
+                            <span>@DateLabel(day, "dddd", "dddd")</span>
+                            <strong>@day.Day</strong>
+                            <span>@DateLabel(day, "MMM", "MMM")</span>
+                        </time>
+                        @if (isToday)
+                        {
+                            <small>@T("Today", "Ma")</small>
+                        }
+                    </h3>
+                    @foreach (var cross in reserved)
                     {
-                        <div class="card-body py-2">
-                            <div class="d-flex align-items-end gap-1" style="height: 80px;">
-                                @foreach (var wv in weeklyVolumes)
-                                {
-                                    var barHeight = maxVolume > 0 ? (wv.Km / maxVolume * 100) : 0;
-                                    var barColor = wv.Phase switch
-                                    {
-                                        TrainingPhase.Base => "#dee2e6",
-                                        TrainingPhase.Build => "#ffc107",
-                                        TrainingPhase.Peak => "#dc3545",
-                                        TrainingPhase.Taper => "#198754",
-                                        _ => "#6c757d"
-                                    };
-                                    <div class="text-center" style="flex:1; min-width:0;">
-                                        <div style="height:@(barHeight)%; background:@barColor; border-radius:2px 2px 0 0; min-height:2px;"
-                                             title="W@(wv.Week): @(wv.Km.ToString("F0")) km (@wv.Phase)"></div>
-                                        <small class="text-muted d-block" style="font-size:0.6rem;">@(wv.Km.ToString("F0"))</small>
-                                    </div>
-                                }
-                            </div>
-                            <div class="d-flex gap-1 mt-1">
-                                @foreach (var wv in weeklyVolumes)
-                                {
-                                    <small class="text-muted text-center" style="flex:1; min-width:0; font-size:0.55rem;">W@(wv.Week)</small>
-                                }
-                            </div>
+                        <div class="agenda-session cross-session @(cross.Active ? null : "cross-paused")">
+                            <div class="session-kind">@(cross.Active ? T("Fixed session", "Fix edzés") : T("Fixed session · paused", "Fix edzés · szünetel"))</div>
+                            <h4>@CrossName(cross.Slot.Sport)</h4>
+                            @if (cross.Active)
+                            {
+                                <p class="session-target"><strong>@Minutes(cross.Slot.Minutes)</strong> · @CrossTrainingPatterns.EffortLabel(cross.Slot.Effort, Hu)</p>
+                            }
+                            <p>@cross.Note</p>
                         </div>
                     }
-                </div>
-            }
-        }
-        else
-        {
-            @foreach (var plan in plans)
-            {
-                <div class="card mb-2">
-                    <div class="card-body py-2">
-                        <div class="d-flex justify-content-between align-items-center">
-                            <span>
-                                @(plan.Goal?.SportType == SportType.Run ? "🏃" : "🚴")
-                                <strong>@plan.Name</strong> — @plan.MethodologyDisplay
-                            </span>
-                            <span class="text-muted small">
-                                @plan.StartDate.ToString("MMM dd") – @plan.EndDate.ToString("MMM dd") (@plan.TotalWeeks @L["weeks"])
-                            </span>
-                        </div>
-                    </div>
-                </div>
-            }
-        }
-
-        <div class="mb-3">
-            <div class="btn-group btn-group-sm">
-                <button class="btn @(viewMode == "calendar" ? "btn-primary" : "btn-outline-primary")"
-                        @onclick='() => viewMode = "calendar"'>@L["Calendar"]</button>
-                <button class="btn @(viewMode == "list" ? "btn-primary" : "btn-outline-primary")"
-                        @onclick='() => viewMode = "list"'>@L["List"]</button>
-            </div>
-        </div>
-
-        @if (viewMode == "calendar")
-        {
-            var weeks = displayWorkouts.GroupBy(w => {
-                var dow = (int)w.ScheduledDate.DayOfWeek;
-                var mondayOffset = dow == 0 ? -6 : 1 - dow; // Sunday=0 maps to -6 (previous Monday)
-                return w.ScheduledDate.Date.AddDays(mondayOffset);
-            }).OrderBy(g => g.Key);
-            <div class="table-responsive">
-                <table class="table table-bordered">
-                    <thead class="table-dark">
-                        <tr>
-                            <th>@L["Week"]</th>
-                            <th>@L["Phase"]</th>
-                            <th>Mon</th>
-                            <th>Tue</th>
-                            <th>Wed</th>
-                            <th>Thu</th>
-                            <th>Fri</th>
-                            <th>Sat</th>
-                            <th>Sun</th>
-                            <th>Σ km</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        @{ int weekIdx = 0; }
-                        @foreach (var week in weeks)
-                        {
-                            weekIdx++;
-                            var phase = week.First().Phase;
-                            var phaseClass = phase switch
-                            {
-                                TrainingPhase.Base => "table-light",
-                                TrainingPhase.Build => "table-warning",
-                                TrainingPhase.Peak => "table-danger",
-                                TrainingPhase.Taper => "table-success",
-                                _ => ""
-                            };
-                            var weekKm = week.Sum(w => w.TargetDistanceKm ?? 0);
-                            var weekStart = week.Key;
-
-                            <tr class="@phaseClass">
-                                <td><strong>W@(weekIdx)</strong><br/><small class="text-muted">@weekStart.ToString("MMM dd")</small></td>
-                                <td><small>@phase</small></td>
-                                @for (int d = 0; d < 7; d++)
+                    @if (!days[day].Any() && !reserved.Any(c => c.Active))
+                    {
+                        <p class="day-off">@T("No session", "Nincs edzés")</p>
+                    }
+                    @foreach (var w in days[day])
+                    {
+                        <div @key="w.Id" class="agenda-session @(w.IsCompleted ? "completed-session" : null)">
+                            <div class="session-kind @w.WorkoutType.ToString().ToLowerInvariant()">@Sport(w.SportType) · @Kind(w.WorkoutType)</div>
+                            <WorkoutKey Type="w.WorkoutType" Sport="w.SportType" Compact="true" />
+                            <h4>@WorkoutTitle(w)</h4>
+                            <p class="session-target">
+                                @if (w.TargetDurationMinutes is int minutes)
                                 {
-                                    var dayDate = weekStart.AddDays(d);
-                                    var dayWorkouts = week.Where(w => w.ScheduledDate.Date == dayDate.Date).ToList();
-                                    <td class="small" style="min-width:100px;">
-                                        @foreach (var workout in dayWorkouts)
-                                        {
-                                            <div class="@(workout.IsCompleted ? "text-decoration-line-through text-muted" : "")"
-                                                 title="@workout.Description"
-                                                 @onclick="() => StartEditWorkout(workout)"
-                                                 style="cursor:pointer">
-                                                <strong>@(workout.SportType == SportType.Run ? "🏃" : "🚴") @workout.WorkoutTypeDisplay</strong><br />
-                                                @if (workout.TargetDistanceKm.HasValue)
-                                                {
-                                                    <span>@workout.TargetDistanceKm.Value.ToString("F1") km</span><br />
-                                                }
-                                                @if (!string.IsNullOrEmpty(workout.TargetPace))
-                                                {
-                                                    <span class="text-muted">@workout.TargetPace</span>
-                                                }
-                                            </div>
-                                            @if (workout.WorkoutType != WorkoutType.Rest)
-                                            {
-                                                @if (workout.IsCompleted)
-                                                {
-                                                    <button class="btn btn-success btn-sm mt-1"
-                                                            @onclick="() => ToggleCompleted(workout)"
-                                                            title="Click to undo">✓ Done</button>
-                                                }
-                                                else
-                                                {
-                                                    <button class="btn btn-outline-success btn-sm mt-1"
-                                                            @onclick="() => ToggleCompleted(workout)">✓</button>
-                                                }
-                                            }
-                                        }
-                                    </td>
+                                    <strong>@Minutes(minutes)</strong>
                                 }
-                                <td><strong>@weekKm.ToString("F1")</strong></td>
-                            </tr>
-                        }
-                    </tbody>
-                </table>
-            </div>
-        }
-        else
-        {
-            <div class="table-responsive">
-                <table class="table table-striped">
-                    <thead class="table-dark">
-                        <tr>
-                            <th>@L["Date"]</th>
-                            <th>@L["Week"]</th>
-                            <th>@L["Phase"]</th>
-                            <th>@L["Workout"]</th>
-                            <th>@L["Description"]</th>
-                            <th>@L["Distance"]</th>
-                            <th>@L["Duration"]</th>
-                            <th>@L["Pace"]</th>
-                            <th>@L["Done"]</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        @foreach (var w in displayWorkouts.OrderBy(w => w.ScheduledDate))
-                        {
-                            <tr class="@(w.IsCompleted ? "table-success" : (w.ScheduledDate.Date == DateTime.UtcNow.Date ? "table-info" : ""))">
-                                <td>@w.ScheduledDate.ToString("ddd MMM dd")</td>
-                                <td>W@(w.WeekNumber)</td>
-                                <td>@w.Phase</td>
-                                <td>@w.WorkoutTypeDisplay</td>
-                                <td>@w.Description</td>
-                                <td>@(w.TargetDistanceKm?.ToString("F1") ?? "--") km</td>
-                                <td>@(w.TargetDurationMinutes.HasValue ? $"{w.TargetDurationMinutes}m" : "--")</td>
-                                <td>@(w.TargetPace ?? "--")</td>
-                                <td>
-                                    @if (w.WorkoutType != WorkoutType.Rest)
-                                    {
-                                        <input type="checkbox" checked="@w.IsCompleted"
-                                               @onchange="() => ToggleCompleted(w)" />
-                                    }
-                                </td>
-                            </tr>
-                        }
-                    </tbody>
-                </table>
-            </div>
-        }
-
-        <!-- Phase Legend -->
-        <div class="mt-3 d-flex gap-3 small text-muted">
-            <span><span class="badge bg-light text-dark">Base</span> @L["PhaseLegend_Base"]</span>
-            <span><span class="badge bg-warning text-dark">Build</span> @L["PhaseLegend_Build"]</span>
-            <span><span class="badge bg-danger">Peak</span> @L["PhaseLegend_Peak"]</span>
-            <span><span class="badge bg-success">Taper</span> @L["PhaseLegend_Taper"]</span>
+                                @if (w.TargetDistanceKm is double km)
+                                {
+                                    <span>@km.ToString("0.##", Culture) km</span>
+                                }
+                                @if (!string.IsNullOrWhiteSpace(w.TargetPace))
+                                {
+                                    <span class="session-pace">@w.TargetPace</span>
+                                }
+                            </p>
+                            @if (plans.Count > 1 && selectedId is null)
+                            {
+                                <p class="session-goal">@plans.First(p => p.Id == w.TrainingPlanId).Name</p>
+                            }
+                            <details>
+                                <summary>@T("Details", "Részletek")</summary>
+                                <p>@w.Description</p>
+                                <WorkoutKey Type="w.WorkoutType" Sport="w.SportType" />
+                                @if (!string.IsNullOrWhiteSpace(w.TargetPace))
+                                {
+                                    <p>@(w.SportType == SportType.Run ? T("Pace", "Tempó") : T("Target", "Cél")): @w.TargetPace</p>
+                                }
+                                <button type="button" class="session-action" disabled="@(busy || editing is not null)"
+                                        @ref="editButtons[w.Id]" @onclick="() => BeginEdit(w)">@T("Edit workout", "Szerkesztés")</button>
+                            </details>
+                            @if (w.WorkoutType != WorkoutType.Rest)
+                            {
+                                <button type="button" class="session-action completion" disabled="@(busy || editing is not null)"
+                                        aria-label="@($"{CompletionLabel(w)}: {WorkoutTitle(w)}")" @onclick="() => ToggleAsync(w)">
+                                    @(w.IsCompleted ? "✓ " : "")@CompletionLabel(w)
+                                </button>
+                            }
+                        </div>
+                    }
+                </section>
+            }
         </div>
-
-        @if (!string.IsNullOrEmpty(activePlan.AiDescription))
-        {
-            <div class="card mt-4 mb-3 border-info">
-                <div class="card-header bg-info bg-opacity-10 d-flex justify-content-between align-items-center">
-                    <strong>@L["AiCoachExplanation"]</strong>
-                    <button class="btn btn-sm btn-outline-info" @onclick="() => showDescription = !showDescription">
-                        @(showDescription ? L["Hide"] : L["Show"])
-                    </button>
-                </div>
-                @if (showDescription)
-                {
-                    <div class="card-body">
-                        @foreach (var paragraph in activePlan.AiDescription.Split('\n', StringSplitOptions.RemoveEmptyEntries))
-                        {
-                            <p>@paragraph</p>
-                        }
-                    </div>
-                }
-            </div>
-        }
-    }
-
-    @if (editingWorkout != null)
-    {
-        <div class="modal show d-block" style="background:rgba(0,0,0,0.5);">
-            <div class="modal-dialog">
-                <div class="modal-content">
-                    <div class="modal-header">
-                        <h5>@editingWorkout.Title</h5>
-                        <button type="button" class="btn-close" @onclick="CancelEditWorkout"></button>
-                    </div>
-                    <div class="modal-body">
-                        <div class="mb-3">
-                            <label class="form-label">@L["Distance"] (km)</label>
-                            <input type="number" step="0.1" class="form-control" @bind="editDistanceKm" />
+        <div id="season" tabindex="-1">
+            @foreach (var p in visiblePlans)
+            {
+                var explanation = PlanExplanation.Read(p.Notes);
+                <section class="cycle-overview">
+                    <header class="cycle-header"><div><p>@Sport(p.SportType) · @T("Race day", "Versenynap"): @DateLabel(p.End, "d MMM yyyy", "yyyy. MMM d.")</p>
+                        <h2>@p.Name</h2></div><strong>@TrainingMethodologyInfo.GetDisplayName(p.Method, Hu)</strong></header>
+                    <SeasonProfile Weeks="@cycles[p.Id]" Baseline="@p.Baseline" OnWeek="OpenWeek" />
+                    @if (racePhases.FirstOrDefault(r => r.Goal.Id == p.GoalId) is { } phase && phase.Spans(DateTime.Today) is { Count: > 0 } spans)
+                    {
+                        var length = Math.Max(1, (spans[^1].To - spans[0].From).TotalDays + 1);
+                        <div class="phase-line" role="img" aria-label="@string.Join(", ", spans.Select(s => $"{PlanPhases.Name(s.Phase, Hu)} {PlanPhases.Date(s.From, Hu)}"))">
+                            @foreach (var s in spans)
+                            {
+                                var spanDays = (s.To - s.From).TotalDays + 1;
+                                <span class="phase-@s.Phase.ToString().ToLowerInvariant()" style="flex-grow:@((spanDays / length * 100).ToString("0.##", CultureInfo.InvariantCulture))">
+                                    <b>@PlanPhases.Name(s.Phase, Hu)</b><small>@PlanPhases.Date(s.From, Hu) · @Math.Max(1, (int)Math.Round(spanDays / 7)) @T("wk", "hét")</small></span>
+                            }
                         </div>
-                        <div class="mb-3">
-                            <label class="form-label">@L["Pace"]</label>
-                            <input type="text" class="form-control" @bind="editPace" placeholder="5:30 /km" />
-                        </div>
-                        <div class="mb-3">
-                            <label class="form-label">@L["Description"]</label>
-                            <textarea class="form-control" rows="3" @bind="editDescription"></textarea>
-                        </div>
+                    }
+                    @if (!string.IsNullOrWhiteSpace(explanation.PhasePlan))
+                    {
+                        <p class="phase-text">@explanation.PhasePlan</p>
+                    }
+                    @if (explanation.Warnings.Count > 0)
+                    {
+                        <details class="plan-warnings">
+                            <summary>@T($"{explanation.Warnings.Count} things to know about this plan", $"{explanation.Warnings.Count} dolog, amit tudnod kell erről a tervről")</summary>
+                            <ul>@foreach (var w in explanation.Warnings) { <li>@w</li> }</ul>
+                        </details>
+                    }
+                    <div class="coach-readout">
+                        <div><h3>@T("Why this method?", "Miért ez a módszer?")</h3>
+                            <p>@(explanation.LocalRationale ?? explanation.LegacyText ?? T("No method note was saved.","Ehhez a tervhez nincs mentett módszertani jegyzet."))</p></div>
+                        <section class="coach-analysis"><h3>@T("AI coach: where you stand and why this plan fits", "AI-edző: hol tartasz, és miért így épül fel a terved?")</h3>
+                            @if (explanation.AsOf is { } asOf) { <small>@T("Assessment as of", "Az értékelés dátuma"): <time datetime="@asOf.ToString("yyyy-MM-dd")">@asOf.ToString("d",Culture)</time></small> }
+                            @if (!string.IsNullOrWhiteSpace(explanation.AiReview))
+                            {
+                                <aside class="ai-review"><strong>@T("The AI coach reviewed this calendar", "Az AI-edző átnézte ezt a naptárt")</strong>
+                                    <p>@explanation.AiReview</p>
+                                    <small>@T("Its changes were applied within the app's safety limits (long runs grow by at most 3 km, no extra load in cutback or taper weeks).",
+                                        "A javaslatait az app biztonsági korlátain belül építettük be (a hosszú futás legfeljebb 3 km-rel nő, könnyítő és ráhangoló héten nincs plusz terhelés).")</small></aside>
+                            }
+                            @foreach (var paragraph in CoachText(explanation).Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+                            { <p>@paragraph</p> }
+                            @if (p.Active && p.End >= DateTime.Today && Planner.CoachAvailable)
+                            {
+                                <GuardedButton class="diary-button secondary" Reason="@WeekBusyReason" OnClick="() => RefreshCoach(p)">
+                                    @(refreshingId == p.Id ? T("Preparing assessment…","Értékelés készítése…") : T("Request a current AI assessment","Aktuális AI-értékelést kérek"))</GuardedButton>
+                                @if(refreshingId==p.Id && coachHistoryWeeks.HasValue){ <StravaLoadProgress WeeksRead="coachHistoryWeeks" /> }
+                                <small>@T("Uses your Strava summary and saved diary. No workouts change.", "A Strava-összesítésed és a mentett naplód alapján készül. Az edzések nem változnak.")</small>
+                            }
+                            @if (coachMessageId == p.Id) { <p role="status">@coachMessage</p> }
+                        </section>
                     </div>
-                    <div class="modal-footer">
-                        <button class="btn btn-primary" @onclick="SaveWorkoutEdit">Save</button>
-                        <button class="btn btn-secondary" @onclick="CancelEditWorkout">@L["Cancel"]</button>
-                    </div>
-                </div>
-            </div>
+                </section>
+            }
         </div>
     }
-}
+</div>
 
 @code {
-    private List<TrainingPlan> plans = new();
-    private TrainingPlan? selectedPlan;
-    private int? selectedPlanId;
-    private bool isLoading = true;
-    private string viewMode = "calendar";
-    private bool showDescription = true;
-    private bool showVolumeChart = true;
+    [SupplyParameterFromQuery(Name = "week")] public string? Week { get; set; }
+    [SupplyParameterFromQuery(Name = "error")] public string? LoginError { get; set; }
+    [SupplyParameterFromQuery(Name = "connected")] public string? Connected { get; set; }
+    private CalendarSetup setup = new(null, null, false);
+    private sealed record PlanSummary(int Id, int GoalId, string Name, SportType SportType, DateTime Start, DateTime End,
+        TrainingMethodology Method, string? Notes, int? Baseline, bool Active, string? Schedule, int Total, int Completed);
+    private sealed record CrossDay(CrossTrainingSlot Slot, bool Active, string Note);
+    private bool Hu => L.CurrentLanguage == "hu";
+    private List<RacePhases> racePhases = [];
+    private List<PlanSummary> plans = [];
+    private Dictionary<int,List<CycleWeek>> cycles = [];
+    private Dictionary<int,SchedulePreferences> preferences = [];
+    private List<Workout> weekWorkouts = [];
+    private DateTime weekStart, requestedWeek;
+    private int? selectedId, returnFocusTo;
+    private bool ready, busy, loadError, focusEditor, needsRebuild;
+    private string? notice;
+    private string? coachMessage;
+    private int? refreshingId, coachMessageId;
+    private Workout? editing;
+    private int? editMinutes;
+    private double? editKm;
+    private string? editPace, editDescription;
+    private ElementReference editorHeading;
+    private ElementReference weekHeading;
+    private readonly Dictionary<int, ElementReference> editButtons = [];
 
-    protected override async Task OnInitializedAsync()
+    private string? loadedWeek;
+    private string? WeekBusyReason => busy ? T("Loading the calendar.","A naptár betöltése folyamatban van.") :
+        editing!=null ? T("Save or cancel the workout edit first.","Előbb mentsd az edzés módosítását vagy lépj ki a szerkesztésből.") : null;
+    private string WeekRangeReason => T("Calendar date limit reached.","Elérted a naptár dátumhatárát.");
+    protected override Task OnParametersSetAsync()
     {
-        if (!Session.IsLoggedIn) { isLoading = false; return; }
-
-        using var db = await DbFactory.CreateDbContextAsync();
-        plans = await db.TrainingPlans
-            .Where(p => p.UserId == Session.CurrentUserId!.Value)
-            .Include(p => p.Workouts)
-            .Include(p => p.Goal)
-            .OrderByDescending(p => p.CreatedAt)
-            .ToListAsync();
-
-        selectedPlan = plans.FirstOrDefault();
-        isLoading = false;
+        if (ready && Week == loadedWeek) return Task.CompletedTask;
+        loadedWeek = Week;
+        var date = DateTime.TryParseExact(Week, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var value)
+                   && value.Year is > 2 and < 9998 ? value : DateTime.Today;
+        return LoadWeekAsync(Monday(date));
     }
 
-    private void SelectPlan(int? planId)
+    private async Task LoadWeekAsync(DateTime start)
     {
-        selectedPlanId = planId;
-        selectedPlan = planId.HasValue ? plans.FirstOrDefault(p => p.Id == planId) : plans.FirstOrDefault();
+        if (busy || Session.CurrentUserId is not int athleteId) return;
+        busy = true;
+        requestedWeek = start;
+        notice = null;
+        try
+        {
+            await using var db = await DbFactory.CreateDbContextAsync();
+            needsRebuild = await OwnedPlans(db, athleteId).AnyAsync(p => p.Goal.IsActive && p.NeedsRebuild);
+            var summaries = await OwnedPlans(db, athleteId).AsNoTracking().Where(p => !needsRebuild && (p.Goal.IsActive && !p.NeedsRebuild ||
+                !p.Goal.IsActive && p.Workouts.Any(w => w.IsCompleted && w.ScheduledDate >= start && w.ScheduledDate < start.AddDays(7))))
+                .OrderBy(p => p.Goal.EventDate).ThenBy(p => p.Id)
+                .Select(p => new PlanSummary(p.Id, p.GoalId, p.Goal.Name, p.Goal.SportType, p.StartDate,p.EndDate, p.Methodology, p.AiDescription,
+                    p.Goal.WeeklyMinutes,p.Goal.IsActive,p.Goal.SchedulePreferencesJson,
+                    p.Workouts.Count(w => w.WorkoutType != WorkoutType.Rest),
+                    p.Workouts.Count(w => w.IsCompleted && w.WorkoutType != WorkoutType.Rest)))
+                .ToListAsync();
+            if (summaries.Count == 0)
+            {
+                var today = DateTime.Today;
+                var pending = await db.Goals.AsNoTracking().Where(g => g.UserId == athleteId && g.IsActive && g.EventDate > today).ToListAsync();
+                setup = CalendarSetup.From(pending, today);
+            }
+            var end = start.AddDays(7);
+            weekWorkouts = await OwnedWorkouts(db, athleteId).AsNoTracking()
+                .Where(w => w.ScheduledDate >= start && w.ScheduledDate < end)
+                .OrderBy(w => w.ScheduledDate).ThenBy(w => w.Id).ToListAsync();
+            // A goal may have been regenerated between the two reads.
+            weekWorkouts.RemoveAll(w => !summaries.Any(p => p.Id == w.TrainingPlanId));
+            plans = summaries;
+            preferences = plans.ToDictionary(p=>p.Id,p=>SchedulePreferences.FromJson(p.Schedule));
+            var activeGoals = plans.Where(p => p.Active).Select(p => p.GoalId).ToList();
+            var raceGoals = await db.Goals.AsNoTracking().Where(g => g.UserId == athleteId && activeGoals.Contains(g.Id)).ToListAsync();
+            // Phases as they were when the calendar was built, so fixed sessions thin out on the same weeks as in the plan.
+            var built = plans.Where(p => p.Active).Select(p => (preferences[p.Id].CrossTrainingFrom ?? p.Start).Date).DefaultIfEmpty(DateTime.Today).Max();
+            racePhases = RaceCalendar.Phases(raceGoals.Select(g => (g, plans.First(p => p.GoalId == g.Id).Method)).ToList(), built);
+            await RefreshCycles(db, athleteId);
+            if (!plans.Any(p => p.Id == selectedId)) selectedId = null;
+            weekStart = start;
+            editButtons.Clear();
+            loadError = false;
+            ready = true;
+        }
+        catch (Exception ex) { Telemetry.Exception(ex, "CalendarLoad"); loadError = true; }
+        finally { busy = false; }
     }
 
-    private async Task ToggleCompleted(Workout workout)
+    private async Task RefreshCycles(AppDbContext db,int athleteId)
     {
-        workout.IsCompleted = !workout.IsCompleted;
-        workout.CompletedAt = workout.IsCompleted ? DateTime.UtcNow : null;
-        workout.UpdatedAt = DateTime.UtcNow;
-        using var db = await DbFactory.CreateDbContextAsync();
-        db.Workouts.Update(workout);
-        await db.SaveChangesAsync();
+        var sessions = await OwnedWorkouts(db,athleteId).AsNoTracking()
+            .Select(w=>new CycleSession(w.TrainingPlanId,w.ScheduledDate,w.WorkoutType,w.Phase,w.TargetDurationMinutes,w.WeekNumber)).ToListAsync();
+        var grouped=sessions.ToLookup(s=>s.PlanId);
+        cycles=plans.ToDictionary(p=>p.Id,p=>CycleWeek.Summarize(grouped[p.Id],p.Start,p.End));
     }
 
-    private Workout? editingWorkout;
-    private double? editDistanceKm;
-    private string? editPace;
-    private string? editDescription;
-
-    private void StartEditWorkout(Workout w)
+    private async Task OpenWeek(DateTime start)
     {
-        editingWorkout = w;
-        editDistanceKm = w.TargetDistanceKm;
+        if(busy || editing!=null) return;
+        await LoadWeekAsync(start);
+        Telemetry.Event("CalendarWeekOpened", ("weeksFromNow", (int)Math.Round((start - Monday(DateTime.Today)).TotalDays / 7)));
+        if(!loadError) await weekHeading.FocusAsync();
+    }
+    private Task PickDate(ChangeEventArgs args) =>
+        DateTime.TryParseExact(args.Value?.ToString(),"yyyy-MM-dd",CultureInfo.InvariantCulture,DateTimeStyles.None,out var d) && d.Year is >2 and <9998
+        ? OpenWeek(Monday(d)) : Task.CompletedTask;
+    private CrossDay[] CrossOn(IEnumerable<PlanSummary> list, DateTime d)
+    {
+        var plan = list.FirstOrDefault(p => p.Active && (preferences[p.Id].CrossTrainingFrom ?? p.Start).Date <= d && p.End.Date >= d);
+        if (plan is null) return [];
+        var prefs = preferences[plan.Id];
+        var monday = Monday(d);
+        int day = ((int)d.DayOfWeek + 6) % 7;
+        var happens = CrossSchedule.Week(monday, prefs, racePhases);
+        return CrossSchedule.Modes(monday, prefs, racePhases).Where(x => x.Slot.Day == day).Select(x =>
+        {
+            var actual = happens.FirstOrDefault(s => s.Day == day && s.Sport == x.Slot.Sport);
+            var load = T("Load ", "Terhelés: ") + CrossTrainingPatterns.RunEquivalent(x.Slot.Minutes, x.Slot.Effort, Hu);
+            return x.Mode switch
+            {
+                CrossMode.Conflict => new CrossDay(x.Slot, false, T("Falls on your long-run or club day, so it is left out.", "A hosszú futás vagy a klubedzés napjára esik, ezért kimarad.")),
+                _ when actual is null => new CrossDay(x.Slot, false, x.Mode == CrossMode.Biweekly
+                    ? T("Every other week in this phase, at full length: this is the week off.", "Ebben a szakaszban kéthetente, teljes hosszban: ez a kihagyott hét.")
+                    : T("Paused this week so the race training gets the energy.", "Ezen a héten szünetel, hogy a versenyfelkészülésre maradjon energia.")),
+                CrossMode.Biweekly => new CrossDay(actual, true, T($"Every other week now, at full length · {load}.", $"Most kéthetente, teljes hosszban · {load}.")),
+                _ => new CrossDay(actual, true, x.Slot.IsHard ? T($"{load} · plan an easy day after.", $"{load} · utána könnyű nap jön.") : load)
+            };
+        }).ToArray();
+    }
+    private string CrossName(CrossSport s)=>CrossTrainingPatterns.Name(s,L.CurrentLanguage=="hu");
+    private string CoachText(PlanExplanation e)=>e.Status switch {
+        CoachNoteStatus.Available => e.CoachNote!,
+        CoachNoteStatus.NotRequested when !Planner.CoachAvailable => T("There is no saved AI assessment, and AI is unavailable in this environment.", "Nincs mentett AI-értékelés. Ebben a környezetben az AI jelenleg nem elérhető."),
+        CoachNoteStatus.NotRequested => T("No AI assessment was requested when this plan was saved.", "A terv mentésekor nem készült AI-értékelés."),
+        CoachNoteStatus.Legacy => T("Older plan: a separate AI explanation was not recorded.", "Korábbi terv: az AI magyarázatát nem mentettük külön."),
+        CoachNoteStatus.Unconfigured => T("AI notes are unavailable in this environment.", "Az AI-magyarázat ebben a környezetben nem elérhető."),
+        _=>T("AI notes were unavailable when this plan was saved. The calendar uses the selected method.", "Mentéskor nem volt elérhető az AI-magyarázat. A naptár a választott módszer szerint készült.") };
+    private int? coachHistoryWeeks;
+    private async Task RefreshCoach(PlanSummary plan)
+    {
+        if (busy || Session.Login is not { Active: true } login) return;
+        busy=true; refreshingId=coachMessageId=plan.Id; coachMessage=null; coachHistoryWeeks=0;
+        try
+        {
+            var history=await History.GetAsync(login.Ended, new Progress<int>(n=>{
+                if(coachHistoryWeeks is int previous && refreshingId==plan.Id && n>previous){coachHistoryWeeks=n; StateHasChanged();}
+            }));
+            coachHistoryWeeks=null; StateHasChanged();
+            var notes=await Planner.RefreshExplanationAsync(login.UserId,plan.Id,L.CurrentLanguage=="hu",history,login.Ended);
+            var index=plans.FindIndex(p=>p.Id==plan.Id);
+            if(index>=0) plans[index]=plans[index] with { Notes=notes };
+            coachMessage=T("Assessment updated.", "Az értékelés frissült.");
+            Telemetry.Event("AiAssessmentRefreshed", ("method", plan.Method));
+        }
+        catch (PlanInputException ex) { coachMessage=ex.Message; Telemetry.Event("AiAssessmentBlocked", ("reason", ex.Message)); }
+        catch (OperationCanceledException) when (login.Ended.IsCancellationRequested) { coachMessage=L["PleaseConnect"]; }
+        catch (Exception ex) when (ex is HttpRequestException or StravaException or OperationCanceledException or System.Data.Common.DbException or System.Text.Json.JsonException)
+        {
+            Telemetry.Exception(ex, "AiAssessment");
+            coachMessage=T("Couldn't refresh the assessment. Try again later; your plan is unchanged.", "Az értékelést most nem sikerült frissíteni. Próbáld újra később; a terved nem változott.");
+        }
+        finally { coachHistoryWeeks=null; refreshingId=null; busy=false; }
+    }
+    private string CompletionLabel(Workout w) => w.IsCompleted ? T("Undo completion", "Teljesítés visszavonása") : T("Complete", "Teljesítés");
+    private static bool NeedsDuration(Workout w) => w.WorkoutType is not (WorkoutType.Rest or WorkoutType.Race);
+
+    private string WeekFocus(Workout w) => w switch
+    {
+        { WorkoutType: WorkoutType.Race } => T("Race week. Keep the routine familiar and arrive rested.", "Versenyhét. Maradj a bevált rutinnál, érkezz kipihenten."),
+        { Phase: TrainingPhase.Taper } => T("Freshen up. Less training is part of the preparation.", "Most a frissülés a cél. A kevesebb edzés is a felkészülés része."),
+        { WeekNumber: var n } when n % 4 == 0 => T("Recovery week. Leave energy for the next block.", "Könnyített hét. Maradjon tartalék a következő szakaszra."),
+        { Phase: TrainingPhase.Peak } => T("Rehearse the effort and routine you want on race day.", "Gyakorold a versenyre szánt erőbeosztást és rutint."),
+        { Phase: TrainingPhase.Build } => T("Build endurance without turning easy days into hard ones.", "Építsd az állóképességedet; a könnyű nap maradjon könnyű."),
+        _ => T("Build a repeatable rhythm around your long session.", "Találj tartható heti ritmust a hosszú edzésed körül.")
+    };
+
+    private string WeekLabel()
+    {
+        var end = weekStart.AddDays(6);
+        var spansYears = end.Year != weekStart.Year;
+        var startText = DateLabel(weekStart, spansYears ? "d MMM yyyy" : "d MMM", "yyyy. MMM d.");
+        var endText = DateLabel(end, "d MMM yyyy", spansYears ? "yyyy. MMM d." : "MMM d.");
+        return $"{startText} – {endText}";
+    }
+
+    private async Task ToggleAsync(Workout w)
+    {
+        if (busy || editing is not null) return;
+        busy = true;
+        try
+        {
+            if (!await SetCompletionAsync(w)) { notice = L["ErrorSave"]; return; }
+            var index = plans.FindIndex(p => p.Id == w.TrainingPlanId);
+            var plan = plans[index];
+            plans[index] = plan with { Completed = plan.Completed + (w.IsCompleted ? 1 : -1) };
+            notice = w.IsCompleted ? T("Workout completed.", "Edzés teljesítve.") : T("Marked as planned.", "Ismét tervezett edzés.");
+            Telemetry.Event(w.IsCompleted ? "WorkoutCompleted" : "WorkoutReopened", ("type", w.WorkoutType), ("sport", w.SportType),
+                ("daysFromPlan", (DateTime.Today - w.ScheduledDate.Date).Days));
+        }
+        catch (Exception ex) { Telemetry.Exception(ex, "WorkoutToggle"); notice = L["ErrorSave"]; }
+        finally { busy = false; }
+    }
+
+    private void BeginEdit(Workout w)
+    {
+        editing = w;
+        editMinutes = w.TargetDurationMinutes;
+        editKm = w.TargetDistanceKm;
         editPace = w.TargetPace;
         editDescription = w.Description;
+        notice = null;
+        focusEditor = true;
     }
 
-    private async Task SaveWorkoutEdit()
+    private void CloseEdit()
     {
-        if (editingWorkout == null) return;
-        editingWorkout.TargetDistanceKm = editDistanceKm;
-        editingWorkout.TargetPace = editPace;
-        editingWorkout.Description = editDescription ?? "";
-        editingWorkout.UpdatedAt = DateTime.UtcNow;
-        using var db = await DbFactory.CreateDbContextAsync();
-        db.Workouts.Update(editingWorkout);
-        await db.SaveChangesAsync();
-        editingWorkout = null;
+        returnFocusTo = editing?.Id;
+        editing = null;
     }
 
-    private void CancelEditWorkout() => editingWorkout = null;
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (focusEditor)
+        {
+            focusEditor = false;
+            await editorHeading.FocusAsync();
+        }
+        else if (returnFocusTo is int id)
+        {
+            returnFocusTo = null;
+            if (editButtons.TryGetValue(id, out var button)) await button.FocusAsync();
+        }
+    }
+
+    private async Task SaveEditAsync()
+    {
+        if (busy || editing is not Workout workout || Session.CurrentUserId is not int athleteId) return;
+        if ((editMinutes is null && NeedsDuration(workout)) || editMinutes is < 1 or > 10080
+            || (editKm is double km && (!double.IsFinite(km) || km < 0))
+            || (workout.WorkoutType != WorkoutType.Rest && string.IsNullOrWhiteSpace(editDescription))
+            || editPace?.Length > 120 || editDescription?.Length > 4000)
+        {
+            notice = T("Check the session details before saving.", "Mentés előtt ellenőrizd az edzés adatait!");
+            return;
+        }
+        busy = true;
+        try
+        {
+            await using var db = await DbFactory.CreateDbContextAsync();
+            if (editMinutes > (workout.TargetDurationMinutes ?? 0))
+            {
+                var saved = await OwnedPlans(db, athleteId).Where(p => p.Id == workout.TrainingPlanId)
+                    .Select(p => p.Goal.SchedulePreferencesJson).SingleAsync();
+                var limit = SchedulePreferences.FromJson(saved).WeeklyLimit;
+                var start = Monday(workout.ScheduledDate);
+                var end = start.AddDays(7);
+                var otherMinutes = await OwnedWorkouts(db, athleteId)
+                    .Where(w => w.Id != workout.Id && w.ScheduledDate >= start && w.ScheduledDate < end)
+                    .SumAsync(w => w.TargetDurationMinutes ?? 0);
+                var crossMinutes=Enumerable.Range(0,7).Sum(i=>CrossOn(plans,start.AddDays(i)).Where(c=>c.Active).Sum(c=>c.Slot.Minutes));
+                if (limit.HasValue && otherMinutes + crossMinutes + editMinutes > limit)
+                {
+                    notice = T($"That change would exceed your shared weekly limit of {limit} minutes.",
+                        $"A módosítás túllépné a két sportág közös, heti {limit} perces keretét.");
+                    return;
+                }
+            }
+            var pace = editPace?.Trim();
+            var description = (editDescription ?? "").Trim();
+            var now = DateTime.UtcNow;
+            var rows = await OwnedWorkouts(db, athleteId).Where(w => w.Id == workout.Id)
+                .ExecuteUpdateAsync(set => set
+                    .SetProperty(w => w.TargetDurationMinutes, editMinutes)
+                    .SetProperty(w => w.TargetDistanceKm, editKm)
+                    .SetProperty(w => w.TargetPace, pace)
+                    .SetProperty(w => w.Description, description)
+                    .SetProperty(w => w.UpdatedAt, now));
+            if (rows != 1) { notice = L["ErrorSave"]; return; }
+            var previousMinutes = workout.TargetDurationMinutes;
+            workout.TargetDurationMinutes = editMinutes;
+            workout.TargetDistanceKm = editKm;
+            workout.TargetPace = pace;
+            workout.Description = description;
+            await RefreshCycles(db,athleteId);
+            CloseEdit();
+            notice = T("Workout updated.", "Edzés módosítva.");
+            Telemetry.Event("WorkoutEdited", ("type", workout.WorkoutType), ("sport", workout.SportType), ("minutesChange", (editMinutes ?? 0) - (previousMinutes ?? 0)));
+        }
+        catch (Exception ex) { Telemetry.Exception(ex, "WorkoutEdit"); notice = L["ErrorSave"]; }
+        finally { busy = false; }
+    }
 }
