@@ -7,6 +7,16 @@ public enum TrainingMethodology
 
 public static class TrainingMethodologyInfo
 {
+    public static int RequiredRegularWeeks(TrainingMethodology method) => method switch
+    {
+        TrainingMethodology.EasyFoundation => 1,
+        TrainingMethodology.Pyramidal => 8,
+        TrainingMethodology.Threshold or TrainingMethodology.HighVolume => 16,
+        TrainingMethodology.Polarized => 24,
+        TrainingMethodology.BlockPeriodization => 32,
+        _ => throw new ArgumentOutOfRangeException(nameof(method))
+    };
+
     public static string GetDisplayName(TrainingMethodology method, bool hu = false) => method switch
     {
         TrainingMethodology.EasyFoundation => hu ? "Könnyű alapozás" : "Easy endurance base",

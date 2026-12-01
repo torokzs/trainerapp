@@ -1,0 +1,13 @@
+<span class="guarded-control" tabindex="@(Reason is null ? null : "0")" aria-describedby="@(Reason is null ? null : hintId)">
+    <button @attributes="Attributes" type="@Type" disabled="@(Reason is not null)" @onclick="OnClick">@ChildContent</button>
+    @if (Reason is not null) { <span class="guard-hint" id="@hintId" role="tooltip">@Reason</span> }
+</span>
+
+@code {
+    [Parameter] public string? Reason { get; set; }
+    [Parameter] public string Type { get; set; } = "button";
+    [Parameter] public EventCallback OnClick { get; set; }
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+    [Parameter(CaptureUnmatchedValues=true)] public Dictionary<string,object>? Attributes { get; set; }
+    readonly string hintId = $"hint-{Guid.NewGuid():N}";
+}

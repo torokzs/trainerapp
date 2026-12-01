@@ -75,18 +75,24 @@ public sealed class StravaService(HttpClient http, IOptions<StravaSettings> opti
         return rows;
     }
 
-    public const int HistoryPageSize = 100, HistoryPages = 4;
+    public const int HistoryPageSize = 100, HistoryPages = 10;
 
     // Recent training facts for planning; titles, ids, routes and streams are dropped while reading.
     // Read newest first (no `after`, which would sort oldest first), so a page cap can only drop the oldest weeks.
     public async Task<(IReadOnlyList<StravaHistoryActivity> Activities, bool Truncated)> ReadHistoryAsync(
-        StravaLogins.Login login, DateOnly after, CancellationToken ct)
+        StravaLogins.Login login, DateOnly after, CancellationToken ct, Action<DateOnly>? scannedThrough = null)
     {
         var cutoff = after.ToDateTime(TimeOnly.MinValue);
         long before = DateTimeOffset.UtcNow.AddDays(2).ToUnixTimeSeconds();
         var (rows, full) = await ReadPagesAsync(login,
             page => $"{Host}/api/v3/athlete/activities?before={before}&page={page}&per_page={HistoryPageSize}",
-            HistoryPageSize, HistoryPages, ToHistory, ct, read => read.Count > 0 && read[^1].LocalStart < cutoff);
+            HistoryPageSize, HistoryPages, ToHistory, ct, read =>
+            {
+                if (read.Count == 0) return false;
+                var oldest = read[^1].LocalStart;
+                scannedThrough?.Invoke(DateOnly.FromDateTime(oldest));
+                return oldest < cutoff;
+            });
         return (rows.Where(r => r.LocalStart >= cutoff).ToList(), full && rows[^1].LocalStart >= cutoff);
     }
 
@@ -151,7 +157,8 @@ public sealed class StravaService(HttpClient http, IOptions<StravaSettings> opti
                     }
                 }
                 EnsureActive(login);
-                if (rows.Length < perPage || page == maxPages || done?.Invoke(result) == true) return (result, rows.Length == perPage);
+                var reachedCutoff = done?.Invoke(result) == true;
+                if (rows.Length < perPage || page == maxPages || reachedCutoff) return (result, rows.Length == perPage);
                 page++;
                 gate.CheckReadBudget();
             }

@@ -22,6 +22,17 @@ public class SchedulePreferences
     /// <summary>Maximum training sessions per week (including club). Default: 6 (1 rest day).</summary>
     public int MaxSessionsPerWeek { get; set; } = 6;
     public int? MaxMinutesPerWeek { get; set; }
+    // Keep the reviewed estimate for the saved calendar, distinct from an athlete-entered limit.
+    public int? CalculatedMinutesPerWeek { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public int? WeeklyLimit => MaxMinutesPerWeek ?? CalculatedMinutesPerWeek;
+
+    internal SchedulePreferences WithEstimate(int? minutes)
+    {
+        var copy = (SchedulePreferences)MemberwiseClone();
+        copy.CalculatedMinutesPerWeek = minutes;
+        return copy;
+    }
     /// <summary>Optional manual history for the other sport on a single-sport plan, never training capacity.</summary>
     public int? OtherSportMinutesPerWeek { get; set; }
     /// <summary>Missing goal IDs use the independent recommendation.</summary>

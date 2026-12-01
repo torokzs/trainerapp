@@ -78,6 +78,7 @@ using (var scope = app.Services.CreateScope())
         ("Goals", "LongestKm", "REAL NULL"),
         ("Goals", "RecentResultMinutes", "INTEGER NULL"),
         ("TrainingPlans", "ManualBaseline", "INTEGER NOT NULL DEFAULT 0"),
+        ("TrainingPlans", "NeedsRebuild", "INTEGER NOT NULL DEFAULT 0"),
     })
     {
         cmd.CommandText = $"SELECT COUNT(*) FROM pragma_table_info('{table}') WHERE name = '{column}' COLLATE NOCASE";

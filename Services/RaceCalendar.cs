@@ -48,7 +48,40 @@ public static class RaceCalendar
         public int Day => (Date - Monday(Date)).Days;
     }
 
-    private sealed record Load(int Week, SportType Sport, int Total, int Long, int Short);
+    private sealed record Load(int Week, SportType Sport, int Total, int Long, int Short, bool Expanded);
+
+    // At most seven fixed weekdays: try the smallest loss of sessions, then of minutes.
+    // Validate the entire shared calendar (including logged workouts), not just the first week.
+    public static IReadOnlyList<CrossTrainingSlot>? FitFixedSessions(IReadOnlyList<Goal> goals,
+        SchedulePreferences prefs, DateTime today, bool hu, IReadOnlyList<Workout> completed)
+    {
+        if (prefs.CrossTraining.Count is 0 or > 7) return null;
+        var candidates = Enumerable.Range(0, 1 << prefs.CrossTraining.Count)
+            .Select(mask => prefs.CrossTraining.Where((_, i) => (mask & (1 << i)) != 0).ToArray())
+            .OrderBy(slots => slots.Length).ThenBy(slots => slots.Sum(s => s.Minutes));
+        var trial = SchedulePreferences.FromJson(prefs.ToJson());
+        foreach (var removed in candidates)
+        {
+            var kept = prefs.CrossTraining.Except(removed).ToList();
+            bool FitsAt(int percent)
+            {
+                trial.CrossTraining = kept.Select(s=>s with {Minutes=Math.Max(Math.Min(15,s.Minutes),s.Minutes*percent/100)}).ToList();
+                try { Build(goals, trial, today, hu, completed); return true; }
+                catch (PlanInputException) { return false; }
+            }
+            if (FitsAt(100)) return trial.CrossTraining;
+            if (kept.Count==0 || prefs.MaxMinutesPerWeek==null || !FitsAt(0)) continue;
+            var best = trial.CrossTraining;
+            int low=0, high=100;
+            while (high-low>1)
+            {
+                int mid=(low+high)/2;
+                if (FitsAt(mid)) { best=trial.CrossTraining; low=mid; } else high=mid;
+            }
+            return best;
+        }
+        return null;
+    }
 
     public static Dictionary<int, List<Workout>> Build(IReadOnlyList<Goal> goals, SchedulePreferences prefs,
         DateTime today, bool hu, IReadOnlyList<Workout>? completed = null)
@@ -57,6 +90,7 @@ public static class RaceCalendar
         if (goals.Count == 0 || goals.Select(g => g.Id).Distinct().Count() != goals.Count)
             throw new PlanInputException(T("Select distinct events.", "Válassz különböző eseményeket."));
         today = today.Date;
+        prefs = RaceAdvisor.ResolveBudget(prefs, goals);
         var methods = new Dictionary<int, TrainingMethodology>();
         foreach (var g in goals)
         {
@@ -90,8 +124,14 @@ public static class RaceCalendar
                         "Egy rögzített kiegészítő edzés teljesített edzéssel vagy versennyel ütközik. Helyezd át az alkalmat."));
             }
             var active = races.Where(g => g.EventDate.Date >= mon).GroupBy(g => g.SportType).Select(gr => gr.First()).ToArray();
-            int minutes = prefs.MaxMinutesPerWeek!.Value - cross.Sum(s => s.Minutes) - trained.Sum(w => w.TargetDurationMinutes ?? 0);
-            int count = Math.Min(prefs.MaxSessionsPerWeek - cross.Count, active.Sum(g => g.UsualSessions!.Value)) - trained.Count;
+            int minutes = prefs.WeeklyLimit!.Value - cross.Sum(s => s.Minutes) - trained.Sum(w => w.TargetDurationMinutes ?? 0);
+            // Redistribute existing volume into a third run only after an established, unbroken base block.
+            bool AddEasyDay(Goal g) => g.SportType == SportType.Run && g.TargetDistanceKm >= 21 && g.UsualSessions == 2 &&
+                g.WeeklyMinutes >= 90 && g.BaseWeeks >= 8 && (g.EventDate.Date - mon).Days > TaperDays(g) + 7 &&
+                loads.Count(l => l.Sport == g.SportType && l.Week >= week - 4 && startWeek.AddDays(7*l.Week)>=today && l.Long > 0 && l.Short > 0) >= 4 &&
+                !races.Any(r => (mon - r.EventDate.Date).Days is >= 0 and <= 7);
+            var frequencies = active.ToDictionary(g => g.SportType, g => AddEasyDay(g) ? 3 : g.UsualSessions!.Value);
+            int count = Math.Min(prefs.MaxSessionsPerWeek - cross.Count, frequencies.Values.Sum()) - trained.Count;
             var sportCount = trained.GroupBy(w => w.SportType).ToDictionary(gr => gr.Key, gr => gr.Count());
             var sportUsed = trained.GroupBy(w => w.SportType).ToDictionary(gr => gr.Key, gr => gr.Sum(w => w.TargetDurationMinutes ?? 0));
             var inWeek = races.Where(g => g.EventDate.Date >= mon && g.EventDate.Date < weekEnd).ToArray();
@@ -131,7 +171,7 @@ public static class RaceCalendar
             {
                 var date = mon.AddDays(day);
                 var eligible = races.Where(g => g.EventDate.Date > date).GroupBy(g => g.SportType).Select(gr => gr.First())
-                    .Where(g => sportCount.GetValueOrDefault(g.SportType) < g.UsualSessions).ToArray();
+                    .Where(g => sportCount.GetValueOrDefault(g.SportType) < frequencies[g.SportType]).ToArray();
                 if (eligible.Length == 0) continue;
                 var goal = eligible.OrderBy(g => sportCount.GetValueOrDefault(g.SportType))
                     .ThenBy(g => (Array.FindIndex(active, a => a.SportType == g.SportType) + week) % active.Length).First();
@@ -154,6 +194,7 @@ public static class RaceCalendar
             {
                 var quality = slots.Where(s => s.Type == WorkoutType.Easy && !s.Light && !s.PostRace &&
                     s.Method is not (TrainingMethodology.EasyFoundation or TrainingMethodology.HighVolume) &&
+                    !(frequencies[s.Goal.SportType] > s.Goal.UsualSessions && !loads.Any(l => l.Sport == s.Goal.SportType && l.Expanded)) &&
                     RaceAdvisor.QualityDay(s.Day, prefs) && !Near(hard, s.Date) && !Near(longDays, s.Date) &&
                     (s.Phase != TrainingPhase.Base || week > 0 || prefs.ClubTrainingDay == s.Day) &&
                     (s.Phase != TrainingPhase.Taper || (s.Goal.EventDate.Date - s.Date).Days >= 4 &&
@@ -197,7 +238,10 @@ public static class RaceCalendar
                         Math.Min(ordinary * (1 + ordinaryGrowth * step) * emphasis, Cap(ordinary, l => l.Short)));
                 }
                 double weeklyGrowth = group.First().Method == TrainingMethodology.HighVolume ? .065 : .05;
-                Fit(group.ToArray(), Math.Min(Math.Min(usual * (1 + weeklyGrowth * step), usual * 1.65), Cap(usual, l => l.Total)) - sportUsed.GetValueOrDefault(group.Key));
+                var weekCap = Cap(usual, l => l.Total);
+                if (group.Count() > goal.UsualSessions && !loads.Any(l => l.Sport == goal.SportType && l.Expanded))
+                    weekCap = Math.Min(weekCap, recent.Select(l => l.Total).DefaultIfEmpty().Max());
+                Fit(group.ToArray(), Math.Min(Math.Min(usual * (1 + weeklyGrowth * step), usual * 1.65), weekCap) - sportUsed.GetValueOrDefault(group.Key));
             }
             Fit(slots, minutes);
             var added = new List<Workout>();
@@ -225,7 +269,8 @@ public static class RaceCalendar
             foreach (var gr in added.Concat(trained).Where(w => w.WorkoutType != WorkoutType.Race).GroupBy(w => w.SportType))
                 loads.Add(new(week, gr.Key, gr.Sum(w => w.TargetDurationMinutes ?? 0),
                     gr.Where(w => w.WorkoutType == WorkoutType.Long).Select(w => w.TargetDurationMinutes ?? 0).DefaultIfEmpty().Max(),
-                    gr.Where(w => w.WorkoutType != WorkoutType.Long).Select(w => w.TargetDurationMinutes ?? 0).DefaultIfEmpty().Max()));
+                    gr.Where(w => w.WorkoutType != WorkoutType.Long).Select(w => w.TargetDurationMinutes ?? 0).DefaultIfEmpty().Max(),
+                    active.Any(g => g.SportType == gr.Key && gr.Count() > g.UsualSessions)));
         }
         foreach (var g in races)
         {

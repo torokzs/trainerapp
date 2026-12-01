@@ -91,7 +91,8 @@ public class RacePlanningTests
     public void StravaHistoryFindsRecurringOtherTrainingAndRunBaseline()
     {
         var h = History();
-        Assert.Equal(25, h.Activities);
+        Assert.Equal(26, h.Activities);
+        Assert.Equal(32, h.Weeks.Count);
         Assert.Collection(h.Routines,
             r => { Assert.Equal(new CrossTrainingSlot(0, CrossSport.Pilates, 40, 3), r.Slot); Assert.Equal(Intensity.Easy, r.Intensity); Assert.Equal(6, r.Weeks); },
             r => { Assert.Equal(new CrossTrainingSlot(3, CrossSport.Basketball, 90, 7), r.Slot); Assert.Equal(Intensity.Hard, r.Intensity); });
@@ -103,6 +104,49 @@ public class RacePlanningTests
         Assert.Equal(SportType.Run, h.Mix[0].Sport);
         Assert.Equal(13, h.CrossEntries.Count);
         Assert.Equal((143, 130), (h.Weeks[^1].RunMinutes, h.Weeks[^1].OtherMinutes));
+    }
+
+    [Fact]
+    public void ThirtyTwoWeeksProveConsistencyWithoutInflatingTheStartingLoad()
+    {
+        var today=new DateTime(2027,3,14);
+        var runs=Enumerable.Range(0,32).Select(w=>new StravaHistoryActivity("Run",today.AddDays(-7*w),5000,
+            w>=8 ? 9000 : 1800,null,null,0,null)).ToList();
+        runs.Add(new("Ride",today.AddDays(-224),50000,7200,null,null,0,null));
+        runs.Add(new("Ride",today.AddDays(-223),50000,7200,null,null,0,null));
+        var h=StravaHistory.Build(runs,today,false);
+        Assert.Equal((32,30,30),(h.Run.RegularWeeks,h.Run.MinutesPerWeek,h.Run.LongestMinutes));
+        Assert.Equal(1,h.Ride.Sessions);
+        Assert.Equal(150,h.Weeks[0].RunMinutes);
+        runs.RemoveAt(16);
+        Assert.Equal(16,StravaHistory.Build(runs,today,false).Run.RegularWeeks);
+    }
+
+    [Theory]
+    [InlineData(SportType.Run)]
+    [InlineData(SportType.Ride)]
+    public void OlderSportHistoryCanUnlockTheActualBlockCalendarWithoutIncreasingRecentMinutes(SportType sport)
+    {
+        var today=new DateTime(2027,3,14);
+        var rows=Enumerable.Range(0,32).SelectMany(w=>new[]{0,2,4,6}.Select(d=>
+            new StravaHistoryActivity(sport.ToString(),today.AddDays(-7*w-d),10000,(d==6?80:50)*60,null,null,0,null))).ToArray();
+        var goal=Event(sport);
+        goal.TargetDistanceKm=sport==SportType.Run?10:50;
+        goal.EventDate=today.AddDays(112);
+        var prefs=new SchedulePreferences();
+        var method=TrainingMethodology.BlockPeriodization;
+        var shortHistory=StravaHistory.Build(rows.Where(r=>r.LocalStart>today.AddDays(-91)).ToArray(),today,false).For(sport);
+        var fullHistory=StravaHistory.Build(rows,today,false).For(sport);
+        goal.BaseWeeks=shortHistory.RegularWeeks; goal.WeeklyMinutes=shortHistory.MinutesPerWeek;
+        goal.LongestMinutes=shortHistory.LongestMinutes; goal.UsualSessions=(int)shortHistory.SessionsPerWeek;
+        Assert.False(RaceAdvisor.CanChoose(goal,prefs,today,method));
+        Assert.Equal(shortHistory.MinutesPerWeek,fullHistory.MinutesPerWeek);
+        goal.BaseWeeks=fullHistory.RegularWeeks;
+        Assert.True(RaceAdvisor.CanChoose(goal,prefs,today,method));
+        prefs.MethodChoices[goal.Id]=method;
+        var built=RaceCalendar.Build([goal],prefs,today,true)[goal.Id];
+        Assert.Contains(built,w=>w.WorkoutType==WorkoutType.Tempo);
+        Assert.Contains(built,w=>w.WorkoutType==WorkoutType.Intervals);
     }
 
     [Fact]
@@ -367,7 +411,7 @@ public class RacePlanningTests
         var recorded=await db.Workouts.OrderBy(w=>w.ScheduledDate).FirstAsync();
         recorded.IsCompleted=true;recorded.CompletedAt=DateTime.UtcNow;var id=recorded.Id;
         await db.SaveChangesAsync();
-        var invalid=Schedule();invalid.MaxMinutesPerWeek=null;
+        var invalid=Schedule();invalid.MaxMinutesPerWeek=0;
         var before=await db.Workouts.CountAsync();
         await Assert.ThrowsAsync<PlanInputException>(()=>planner.GenerateAsync(1,[1],invalid,"en",false,false));
         Assert.Equal(before,await db.Workouts.CountAsync());
@@ -376,5 +420,72 @@ public class RacePlanningTests
         Assert.Equal(1,await db.Workouts.CountAsync(w=>w.ScheduledDate==recorded.ScheduledDate));
         Assert.False(await db.TrainingPlans.AnyAsync(p=>p.UserId==2));
         Assert.True(await db.TrainingPlans.AllAsync(p=>p.ManualBaseline));
+    }
+
+    [Fact]
+    public void AutomaticMinutesFollowTheCurrentWeekWithoutOverwritingManualLimits()
+    {
+        var goal=Event(); goal.TargetDistanceKm=21.0975;
+        var p=Schedule(); p.MaxMinutesPerWeek=null; p.MaxSessionsPerWeek=4;
+        p.CrossTraining=[new(2,CrossSport.Pilates,60,3)];
+        var first=RaceAdvisor.ResolveBudget(p,[goal]);
+        Assert.Null(first.MaxMinutesPerWeek);
+        goal.SchedulePreferencesJson=first.ToJson();
+        Assert.True(CalendarSetup.From([goal],Start).ReviewedSchedule);
+        var restored=SchedulePreferences.FromJson(goal.SchedulePreferencesJson);
+        restored.CrossTraining.Clear();
+        Assert.Equal(first.WeeklyLimit-60,RaceAdvisor.ResolveBudget(restored,[goal]).WeeklyLimit);
+        Assert.Null(RaceCalendar.Preview([goal],restored,Start,true).BlockEnd);
+        restored.MaxMinutesPerWeek=95;
+        Assert.Equal(95,RaceAdvisor.ResolveBudget(restored,[goal]).WeeklyLimit);
+        Assert.Throws<PlanInputException>(()=>RaceCalendar.Build([goal],restored,Start,true));
+    }
+
+    [Fact]
+    public void AThirdRunUsesFreedCapacityOnlyAfterARegularBaseBlock()
+    {
+        var g=Event(); g.TargetDistanceKm=21.0975; g.UsualSessions=2; g.WeeklyMinutes=150; g.LongestMinutes=85;
+        var p=new SchedulePreferences{MaxSessionsPerWeek=3,CrossTraining=[new(2,CrossSport.Basketball,60,7)]};
+        var reserved=RaceCalendar.Build([g],p,Start,true)[g.Id];
+        Assert.All(reserved.GroupBy(w=>w.WeekNumber),week=>Assert.InRange(week.Count(),1,2));
+        p.CrossTraining.Clear();
+        var weeks=RaceCalendar.Build([g],p,Start,true)[g.Id].GroupBy(w=>w.WeekNumber).ToList();
+        var third=weeks.First(w=>w.Count()==3);
+        Assert.True(third.Key>=5);
+        Assert.DoesNotContain(third,w=>w.WorkoutType is WorkoutType.Intervals or WorkoutType.Tempo);
+        Assert.True(third.Sum(w=>w.TargetDurationMinutes)<=weeks.Where(w=>w.Key<third.Key).Max(w=>w.Sum(x=>x.TargetDurationMinutes)));
+        p.MaxSessionsPerWeek=2;
+        Assert.All(RaceCalendar.Build([g],p,Start,true)[g.Id].GroupBy(w=>w.WeekNumber),w=>Assert.True(w.Count()<=2));
+    }
+
+    [Fact]
+    public void FitKeepsTheTimeLimitAndRequiresAFullCalendar()
+    {
+        var g=Event();g.TargetDistanceKm=21.0975;
+        var p=Schedule();p.MaxSessionsPerWeek=5;p.MaxMinutesPerWeek=225;
+        var longClass=new CrossTrainingSlot(2,CrossSport.Pilates,125,3);
+        p.CrossTraining=[longClass];
+        Assert.Throws<PlanInputException>(()=>RaceCalendar.Build([g],p,Start,true));
+        var kept=Assert.Single(RaceCalendar.FitFixedSessions([g],p,Start,true,[])!);
+        Assert.InRange(kept.Minutes,15,124);
+        Assert.Equal(longClass,p.CrossTraining.Single());
+        p.CrossTraining=[kept];Assert.Null(RaceCalendar.Preview([g],p,Start,true).BlockEnd);
+        var conflicting=new CrossTrainingSlot(p.PreferredLongRunDay,CrossSport.Basketball,50,8);
+        p.CrossTraining.Add(conflicting);
+        Assert.Equal(new[]{kept},RaceCalendar.FitFixedSessions([g],p,Start,true,[]));
+        p.MaxMinutesPerWeek=25;
+        Assert.Null(RaceCalendar.FitFixedSessions([g],p,Start,true,[]));
+    }
+
+    [Fact]
+    public void MethodLockExplainsActualHistoryRatherThanTreatingThirteenWeeksAsLifetimeExperience()
+    {
+        var g=Event();g.BaseWeeks=13;g.UsualSessions=4;g.TargetDistanceKm=21.0975;
+        var p=new SchedulePreferences();
+        var comparison=RaceAdvisor.Assess(g,p,Start,true).Alternatives;
+        Assert.Equal(4,comparison.Count(m=>m.UnavailableReason!=null));
+        Assert.Contains("13 hét a szükséges 24",comparison.Single(m=>m.Method==TrainingMethodology.Polarized).UnavailableReason);
+        g.BaseWeeks=40;
+        Assert.All(Enum.GetValues<TrainingMethodology>(),m=>Assert.True(RaceAdvisor.CanChoose(g,p,Start,m)));
     }
 }

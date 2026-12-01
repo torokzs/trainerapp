@@ -1,0 +1,29 @@
+@inject LocalizationService L
+
+<span class="method-sketch">
+    <svg viewBox="0 0 160 32" width="160" height="32" aria-hidden="true" focusable="false">
+        <path d="M1 30H159" fill="none" stroke="#b9c3bc" />
+        @{ var bars=Pattern.Bars; }
+        @foreach (var (height, i) in bars.Select((height,i)=>(height,i)))
+        {
+            <rect x="@(3+i*(156/bars.Length))" y="@(29-height)" width="@(Method==TrainingMethodology.HighVolume ? 31 : 10)" height="@height" rx="1" fill="@(height >= 22 ? "#91451f" : height >= 12 ? "#49776c" : "#82988d")" />
+        }
+    </svg>
+    <small>@Caption</small>
+</span>
+
+@code {
+    [Parameter] public TrainingMethodology Method { get; set; }
+    // Illustrative effort over successive sessions, not a prescription or a measured intensity split.
+    private (int[] Bars, string En, string Hu) Pattern => Method switch
+    {
+        TrainingMethodology.EasyFoundation => ([7,7,8,7,7,9,7,8,7,8,8,9], "Easy, repeatable efforts", "Egyenletes, könnyű alkalmak"),
+        TrainingMethodology.Pyramidal => ([7,7,14,7,7,15,7,7,23,7,14,7], "Mostly easy, some moderate, rarely hard", "Többnyire könnyű, néha közepes, ritkán erős"),
+        TrainingMethodology.Polarized => ([7,7,26,7,7,7,26,7,7,7,26,7], "Easy sessions separated by hard efforts", "Könnyű napok között elkülönülő erős ingerek"),
+        TrainingMethodology.Threshold => ([7,18,18,7,7,19,19,7,7,19,19,7], "Sustained efforts with easy recovery", "Tartós tempószakaszok, köztük könnyű terhelés"),
+        TrainingMethodology.HighVolume => ([8,9,8,9], "Longer easy sessions, not harder ones", "Hosszabb könnyű edzések, nem erősebbek"),
+        TrainingMethodology.BlockPeriodization => ([7,16,7,16,7,6,7,25,7,25,7,6], "Tempo block, recovery, then interval block", "Tempóblokk, könnyítés, majd résztávos blokk"),
+        _ => throw new ArgumentOutOfRangeException(nameof(Method))
+    };
+    private string Caption => L.CurrentLanguage == "hu" ? Pattern.Hu : Pattern.En;
+}

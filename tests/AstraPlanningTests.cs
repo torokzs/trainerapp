@@ -158,8 +158,10 @@ public class AstraPlanningTests
         var factory = Open(conn); using var db = factory.CreateDbContext();
         var goal = Event(30801, SportType.Run, 12, 180); await Seed(db, goal);
         var capture = new Capture(() => Result(Reply(TestNote))); using var http = new HttpClient(capture);
-        await Planner(http, factory, Config()).GenerateAsync(1, [goal.Id], new() { MaxMinutesPerWeek = 400 }, "hu", true, false,
-            RacePlanningTests.History());
+        var local=RacePlanningTests.History();
+        Assert.Equal(26,local.Activities); // Includes a run from 120 days ago, outside the coach's window.
+        Assert.Equal(32,local.Weeks.Count);
+        await Planner(http, factory, Config()).GenerateAsync(1, [goal.Id], new() { MaxMinutesPerWeek = 400 }, "hu", true, false, local);
         var sent = Profile(Assert.Single(capture.Requests)).GetProperty("stravaHistoryLast90Days");
         Assert.Equal(25, sent.GetProperty("activityCount").GetInt32());
         Assert.Equal(143, sent.GetProperty("run").GetProperty("minutesPerWeekLast4Weeks").GetInt32());

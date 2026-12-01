@@ -7,7 +7,7 @@ public sealed record StravaHistoryActivity(string Sport, DateTime LocalStart, do
     double? AvgHr, double? MaxHr, double Elevation, int? WorkoutType);
 
 public sealed record DisciplineHistory(int Sessions, int MinutesPerWeek, double KmPerWeek, double SessionsPerWeek,
-    int AverageMinutes13Weeks, int LongestMinutes, double LongestKm, int RegularWeeks, int? PaceSecondsPerKm,
+    int AverageWeeklyMinutes, int LongestMinutes, double LongestKm, int RegularWeeks, int? PaceSecondsPerKm,
     double? SpeedKmh, int EasyPercent, int ModeratePercent, int HardPercent, int? TrendPercent)
 {
     // Enough recent rhythm to prefill the planner's required history fields.
@@ -32,7 +32,10 @@ public sealed record StravaHistory(DateTime Today, int Activities, bool Truncate
     DisciplineHistory Run, DisciplineHistory Ride, int OtherMinutesPerWeek, IReadOnlyList<HistoryMix> Mix,
     IReadOnlyList<HistoryWeek> Weeks, IReadOnlyList<HistoryRoutine> Routines, IReadOnlyList<CrossTrainingEntry> CrossEntries)
 {
-    public const int Days = 91;
+    public const int PlanningWeeks = 32;
+    public const int Days = PlanningWeeks * 7;
+    private const int CoachDays = 90;
+    internal StravaHistory? RecentForCoach { get; private init; }
     public const int RoutineDays = 56;
 
     public DisciplineHistory For(SportType sport) => sport == SportType.Run ? Run : Ride;
@@ -81,8 +84,18 @@ public sealed record StravaHistory(DateTime Today, int Activities, bool Truncate
 
     public static StravaHistory Build(IReadOnlyList<StravaHistoryActivity> source, DateTime today, bool truncated)
     {
+        var recentTruncated = truncated && source.All(r => r.LocalStart.Date > today.Date.AddDays(-CoachDays));
+        return BuildWindow(source, today, truncated, Days, PlanningWeeks) with
+        {
+            RecentForCoach = BuildWindow(source, today, recentTruncated, CoachDays, 13)
+        };
+    }
+
+    private static StravaHistory BuildWindow(IReadOnlyList<StravaHistoryActivity> source, DateTime today,
+        bool truncated, int days, int weekCount)
+    {
         today = today.Date;
-        var rows = source.Where(r => r.MovingSeconds >= 60 && r.LocalStart.Date <= today && r.LocalStart.Date > today.AddDays(-Days))
+        var rows = source.Where(r => r.MovingSeconds >= 60 && r.LocalStart.Date <= today && r.LocalStart.Date > today.AddDays(-days))
             .Select(r => (Row: r, Kind: Classify(r.Sport))).ToArray();
         var maxima = rows.Select(r => r.Row.MaxHr).OfType<double>().Where(h => h is >= 120 and <= 225).OrderDescending().ToArray();
         double? hrMax = maxima.Length >= 5 ? maxima[1] : null;
@@ -124,9 +137,9 @@ public sealed record StravaHistory(DateTime Today, int Activities, bool Truncate
             var week = Monday(today);
             if (!weeks.Contains(week)) week = week.AddDays(-7);
             int regular = 0;
-            while (regular < 13 && weeks.Contains(week)) { regular++; week = week.AddDays(-7); }
+            while (regular < weekCount && weeks.Contains(week)) { regular++; week = week.AddDays(-7); }
             return new DisciplineHistory(mine.Length, (int)Math.Round(recent / 4d), Math.Round(last4.Sum(r => r.Meters) / 4000, 1),
-                Math.Round(last4.Length / 4d, 1), (int)Math.Round(mine.Sum(Minutes) / 13d),
+                Math.Round(last4.Length / 4d, 1), (int)Math.Round(mine.Sum(Minutes) / (double)weekCount),
                 last6.Select(Minutes).DefaultIfEmpty().Max(), Math.Round(last6.Select(r => r.Meters / 1000).DefaultIfEmpty().Max(), 1), regular,
                 sport == SportType.Run && km > 0 ? (int)Math.Round(hours * 3600 / km) : null,
                 sport == SportType.Ride && hours > 0 && km > 0 ? Math.Round(km / hours, 1) : null,
@@ -136,8 +149,8 @@ public sealed record StravaHistory(DateTime Today, int Activities, bool Truncate
 
         var crossRows = rows.Where(r => r.Kind.Sport == null)
             .Select(r => (r.Row, Sport: r.Kind.Cross, Effort: Effort(r.Row, r.Kind.Cross))).ToArray();
-        var firstMonday = Monday(today).AddDays(-84);
-        var weeksSeries = Enumerable.Range(0, 13).Select(i =>
+        var firstMonday = Monday(today).AddDays(-7 * (weekCount - 1));
+        var weeksSeries = Enumerable.Range(0, weekCount).Select(i =>
         {
             var monday = firstMonday.AddDays(i * 7);
             var inWeek = rows.Where(r => Monday(r.Row.LocalStart) == monday).ToArray();

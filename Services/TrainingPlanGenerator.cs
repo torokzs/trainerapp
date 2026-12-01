@@ -22,6 +22,9 @@ public class TrainingPlanGenerator(IDbContextFactory<AppDbContext> factory, Astr
         var plan = plans.SingleOrDefault(p => p.Id == planId) ??
             throw new PlanInputException(T("Open a current plan to request a new explanation.", "Új magyarázatot aktív, folyamatban lévő tervhez kérhetsz."));
         var previous = PlanExplanation.Read(plan.AiDescription);
+        if (plans.Any(p => p.NeedsRebuild))
+            throw new PlanInputException(T("Your inputs changed. Rebuild the calendar before refreshing its assessment.",
+                "A tervezési adatok megváltoztak. Új értékelés előtt készítsd el az új naptárt."));
         if (!previous.OpeningBlock && plan.Goal.EventDate.Date != plan.EndDate.Date)
             throw new PlanInputException(T("The race date has changed. Rebuild the calendar before requesting a new assessment.",
                 "A verseny dátuma megváltozott. Új értékelés előtt tervezd újra a naptárt."));
@@ -33,7 +36,7 @@ public class TrainingPlanGenerator(IDbContextFactory<AppDbContext> factory, Astr
                 "Nem érkezett új AI-magyarázat. A naptárad és a korábbi magyarázatod nem változott."));
         var updated = PlanExplanation.Store(previous.LocalRationale ?? previous.LegacyText ?? TrainingMethodologyInfo.GetDisplayName(plan.Methodology, hu),
             status, note, previous.OpeningBlock);
-        var saved = await owned.Where(p => p.Id == planId && p.AiDescription == plan.AiDescription && p.EndDate == plan.EndDate)
+        var saved = await owned.Where(p => p.Id == planId && !p.NeedsRebuild && p.AiDescription == plan.AiDescription && p.EndDate == plan.EndDate)
             .ExecuteUpdateAsync(set => set.SetProperty(p => p.AiDescription, updated), ct);
         if (saved != 1) throw new PlanInputException(T("The plan changed. Reload before refreshing the explanation.",
             "Közben megváltozott a terv. Töltsd újra, mielőtt új magyarázatot kérsz."));
@@ -54,6 +57,7 @@ public class TrainingPlanGenerator(IDbContextFactory<AppDbContext> factory, Astr
         if (!replaceLegacy && selected.Any(g => g.TrainingPlan is { ManualBaseline: false }))
             throw new PlanInputException(T("Confirm replacement of the old Strava-derived plan.", "Erősítsd meg a régi, Strava-alapú terv lecserélését."));
         var today = DateTime.Today;
+        prefs = RaceAdvisor.ResolveBudget(prefs, selected);
         var completed = all.Where(g => g.TrainingPlan is { ManualBaseline: true })
             .SelectMany(g => g.TrainingPlan!.Workouts).Where(w => w.IsCompleted).ToList();
         var draft = RaceCalendar.Preview(selected, prefs, today, hu, completed);
@@ -87,6 +91,7 @@ public class TrainingPlanGenerator(IDbContextFactory<AppDbContext> factory, Astr
             }
             var keepStart = plan.ManualBaseline && plan.Workouts.Any(w => w.IsCompleted || w.ScheduledDate < today);
             plan.ManualBaseline = true;
+            plan.NeedsRebuild = false;
             plan.Methodology = advice.Method!.Value;
             plan.Name = g.Name;
             if (!keepStart) plan.StartDate = today;

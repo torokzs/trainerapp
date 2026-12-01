@@ -552,7 +552,17 @@ h1[tabindex="-1"]:focus { outline: none; }
 .history-chart { margin: .4rem 0 .6rem; }
 .history-chart figcaption { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .3rem; font-size: .85rem; color: var(--diary-muted); }
 .history-chart .legend { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .2rem .45rem; }
-.history-bars { display: grid; grid-template-columns: repeat(13, minmax(0, 1fr)); align-items: end; gap: 3px; height: 5.5rem; margin-top: .5rem; border-bottom: 1px solid #72857d; }
+.strava-load { max-width: 32rem; margin-block: .6rem 1rem; }
+.strava-load label { display: grid; gap: .4rem; font-size: .9rem; }
+.strava-load progress { appearance: none; width: 100%; height: .45rem; overflow: hidden; border: 0; border-radius: 1rem; background: #e2e9e4; color: var(--run, #386b59); }
+.strava-load progress::-webkit-progress-bar { background: #e2e9e4; }
+.strava-load progress::-webkit-progress-value { background: var(--run, #386b59); transition: width .25s ease-out; }
+.strava-load progress::-moz-progress-bar { background: var(--run, #386b59); }
+.strava-load progress:indeterminate { background: linear-gradient(90deg, transparent, #4f7968, transparent) no-repeat #e2e9e4; background-size: 45% 100%; animation: strava-scan 1.4s ease-in-out infinite alternate; }
+.strava-load progress:indeterminate::-webkit-progress-bar { background: transparent; }
+@keyframes strava-scan { from { background-position: left; } to { background-position: right; } }
+@media (prefers-reduced-motion: reduce) { .strava-load progress:indeterminate { animation: none; background-position: center; } .strava-load progress::-webkit-progress-value { transition: none; } }
+.history-bars { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); align-items: end; gap: 2px; height: 5.5rem; margin-top: .5rem; border-bottom: 1px solid #72857d; }
 .history-bars > span { display: flex; flex-direction: column; justify-content: end; height: 100%; }
 .history-bars > span:last-child { opacity: .55; }
 .history-bars i, .strava-history .key.run, .strava-history .key.ride, .strava-history .key.other { display: block; }
@@ -610,6 +620,33 @@ h1[tabindex="-1"]:focus { outline: none; }
 .settings-section p { max-width: 66ch; }
 .settings-section .btn { min-height: 44px; border-radius: .65rem; }
 .settings-section.sensitive { background: #fff8f4; border-color: #e7cabc; }
+.guarded-control { display: inline-flex; position: relative; max-width: 100%; }
+.guarded-control > button:disabled { pointer-events: none; background: #ecede9; color: #575e59; border-color: #cdd1cb; opacity: 1; cursor: not-allowed; }
+.step-nav .guarded-control { width: 100%; }
+.step-nav .current .guarded-control button { background: transparent; }
+.guard-hint { display: none; position: absolute; z-index: 6; top: 100%; left: 0; width: max-content; max-width: min(18rem, 76vw); padding: .6rem .8rem; color: white; background: var(--diary-ink); border-radius: .45rem; font-size: .85rem; font-weight: 500; text-align: left; pointer-events: none; }
+.guarded-control:is(:hover,:focus,:focus-within) > .guard-hint { display: block; }
+.step-nav li:nth-last-child(-n+2) .guard-hint { left: auto; right: 0; }
+.setup-checklist .later .step-copy strong { color: var(--diary-muted); }
+.schedule-budget { display: grid; align-content: start; gap: .25rem; padding: 1rem; border-radius: .75rem; background: var(--diary-mint); }
+.schedule-budget span, .fit-controls small { font-size: .9rem; }
+.planner-sheet .cross-editor { padding-block: 1rem; border-block: 1px solid var(--diary-rule); margin-block: 1rem; }
+.schedule-obstacle { margin-block: .8rem; color: #753b20; }
+.fit-controls { margin-block: .8rem; }
+.fit-controls small { display: block; }
+.strategy .method-options label.method-locked { background: #eff0ec; color: #565c57; border-color: #d7dad4; cursor: help; }
+.method-locked .method-sketch svg { filter: grayscale(1); }
+.method-sketch { display: block; margin-block: .35rem; }
+.method-sketch svg { display: block; max-width: 100%; }
+.method-reason { display: none !important; }
+.method-locked:is(:hover,:focus,:focus-within) .method-reason { display: block !important; color: var(--diary-ink); }
+.planner-sheet > .guarded-control > .guard-hint, .wizard-actions .guard-hint { top: auto; bottom: 100%; }
+@media (hover: none) {
+    .method-locked .method-reason { display: block !important; }
+    .planner-sheet > .guarded-control[tabindex], .wizard-actions .guarded-control[tabindex] { flex-direction: column; align-items: flex-start; }
+    .planner-sheet > .guarded-control > .guard-hint, .wizard-actions .guard-hint { display: block; position: static; width: auto; max-width: 100%; padding: .4rem 0 0; background: transparent; color: var(--diary-ink); }
+    .planner-sheet:has(> .schedule-days) > .schedule-obstacle { display: none; }
+}
 @media (max-width: 65rem) {
     .masthead-inner { flex-wrap: wrap; min-height: 4rem; gap: .5rem; padding-block: .45rem; }
     .menu-toggle { display: grid; place-items: center; order: 3; min-width: 44px; min-height: 44px; border: 1px solid var(--diary-rule); border-radius: .65rem; color: var(--diary-ink); background: white; }

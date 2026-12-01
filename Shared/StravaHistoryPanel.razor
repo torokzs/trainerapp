@@ -13,7 +13,7 @@
                     · @T("longest", "leghosszabb") @d.LongestMinutes @T("min", "perc")@(d.LongestKm > 0 ? $" ({d.LongestKm.ToString("0.#", Culture)} km)" : "")
                     @if (h.OtherMinutesPerWeek > 0) { <span> · @T("other training", "egyéb edzés") @h.OtherMinutesPerWeek @T("min/week", "perc/hét")</span> }</p>
             }
-            else { <p>@T("No sessions in this sport in the last 13 weeks.", "Az utolsó 13 hétben nincs edzés ebben a sportágban.")</p> }
+            else { <p>@T($"No sessions in this sport in the {StravaHistory.PlanningWeeks}-week read.", $"A beolvasott {StravaHistory.PlanningWeeks} hetes előzményben nincs edzés ebben a sportágban.")</p> }
         </section>
     }
     else
@@ -22,7 +22,7 @@
         <section class="strava-history" aria-label="@T("Training loaded from Strava", "Strava-edzések")">
             <header class="strava-history-head">
                 <div>
-                    <span class="strava-mark">Strava · @T("last 13 weeks", "utolsó 13 hét")</span>
+                    <span class="strava-mark">Strava · @T($"last {StravaHistory.PlanningWeeks} weeks", $"utolsó {StravaHistory.PlanningWeeks} hét")</span>
                     <h3><b>@h.Activities</b> @T("activities analysed", "edzést elemeztünk")</h3>
                 </div>
                 <p>@T("Only weekly totals, intensity shares and recurring sessions are used for planning.", "A tervezéshez csak heti összesítést, intenzitásarányt és ismétlődő edzéseket használunk.")</p>
@@ -30,7 +30,7 @@
 
             @if (h.Activities == 0)
             {
-                <p>@T("Strava returned no activities from the last 13 weeks. Enter your estimates below.", "A Strava nem adott vissza edzést az utolsó 13 hétből. Add meg lent a saját becslésedet.")</p>
+                <p>@T("No activities found in the selected period. Enter your estimates below.", "Ebben az időszakban nem találtunk edzést. Add meg lent a saját becslésedet.")</p>
             }
             else
             {
@@ -41,7 +41,7 @@
                         <div><dt>@T("Sessions per week", "Alkalom hetente")</dt><dd>@d.SessionsPerWeek.ToString("0.#", Culture)</dd></div>
                         <div><dt>@T("Longest, last 6 weeks", "Leghosszabb, 6 hét")</dt><dd>@d.LongestMinutes <small>@T("min", "perc")@(d.LongestKm > 0 ? $" · {d.LongestKm.ToString("0.#", Culture)} km" : "")</small></dd></div>
                         <div><dt>@(Sport == SportType.Run ? T("Average pace", "Átlagtempó") : T("Average speed", "Átlagsebesség"))</dt><dd>@Pace(d)</dd></div>
-                        <div><dt>@T("Regular weeks in a row", "Folyamatos hetek")</dt><dd>@d.RegularWeeks@(d.RegularWeeks >= 13 ? "+" : "")</dd></div>
+                        <div><dt>@T("Regular weeks in a row", "Folyamatos hetek")</dt><dd>@d.RegularWeeks@(d.RegularWeeks >= StravaHistory.PlanningWeeks ? "+" : "")</dd></div>
                         <div><dt>@T("Trend vs previous 4 weeks", "Trend az előző 4 héthez")</dt><dd class="@(d.TrendPercent switch { > 10 => "up", < -10 => "down", _ => "" })">@(d.TrendPercent is int t ? $"{(t > 0 ? "+" : "")}{t}%" : "—")</dd></div>
                     </dl>
                     <div class="intensity-split" aria-label="@T("Intensity split", "Intenzitás-eloszlás")">
@@ -54,7 +54,7 @@
                 }
                 else if (Sport is SportType)
                 {
-                    <p class="strava-gap">@(Sport == SportType.Run ? T("No runs in the last 13 weeks — the plan starts from your own estimate.", "Az utolsó 13 hétben nem volt futás — a terv a saját becslésedből indul.") : T("No rides in the last 13 weeks — the plan starts from your own estimate.", "Az utolsó 13 hétben nem volt kerékpározás — a terv a saját becslésedből indul."))</p>
+                    <p class="strava-gap">@T("No sessions found for the selected sport. The plan starts from your own estimate.", "A beolvasott edzések között ebben a sportágban nincs alkalom. A terv a saját becslésedből indul.")</p>
                 }
 
                 <figure class="history-chart">
@@ -94,7 +94,7 @@
                 }
                 @if (h.Truncated)
                 {
-                    <p class="strava-gap">@T($"Very active account: we read your latest {StravaService.HistoryPageSize * StravaService.HistoryPages} activities, so the oldest weeks in the chart may be incomplete. The last-4-week values are complete.", $"Nagyon aktív fiók: a legutóbbi {StravaService.HistoryPageSize * StravaService.HistoryPages} edzést olvassuk be, ezért a grafikon legrégebbi hetei hiányosak lehetnek. Az utolsó 4 hét értékei teljesek.")</p>
+                    <p class="strava-gap">@T($"We reached the limit of {StravaService.HistoryPageSize * StravaService.HistoryPages} activities. Older weeks may be incomplete; check the estimates before planning.", $"Elértük az {StravaService.HistoryPageSize * StravaService.HistoryPages} edzéses korlátot. A régebbi hetek hiányosak lehetnek; tervezés előtt ellenőrizd a becslést.")</p>
                 }
             }
         </section>
@@ -127,6 +127,6 @@
         _ => "—"
     };
     string ChartLabel(StravaHistory h) => T(
-        $"Average {h.Weeks.Sum(w => w.Total) / h.Weeks.Count} minutes per week over 13 weeks; most recent full week {h.Weeks[^2].Total} minutes.",
-        $"13 hét átlaga heti {h.Weeks.Sum(w => w.Total) / h.Weeks.Count} perc; az utolsó teljes hét {h.Weeks[^2].Total} perc.");
+        $"Recorded minutes over {h.Weeks.Count} weeks; previous week {h.Weeks[^2].Total} minutes.",
+        $"Beolvasott edzéspercek {h.Weeks.Count} héten; az előző hét {h.Weeks[^2].Total} perc.");
 }

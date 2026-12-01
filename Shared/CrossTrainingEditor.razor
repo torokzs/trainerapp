@@ -2,19 +2,20 @@
 @inject LocalizationService L
 @inject TrainingPlanGenerator Planner
 
-<details class="cross-editor field-extras">
-    <summary>@T($"Manage cross-training ({Slots.Count} fixed sessions)", $"Keresztedzések szerkesztése ({Slots.Count} fix alkalom)")</summary>
-    <p>@T("A basketball game and a Pilates class can feel very different. Record the effort you actually felt; neither replaces a long run or ride.", "Egy kosármeccs és egy Pilates-óra egészen más terhelés lehet. A saját érzetedet add meg; egyik sem helyettesíti a hosszú futást vagy tekerést.")</p>
+<section class="cross-editor">
+    <h3>@T($"Fixed weekly sessions ({Slots.Count})", $"Fix heti edzések ({Slots.Count})")</h3>
+    <p>@T("Only these sessions reserve days and minutes. Removing one frees its place without changing your Strava history.", "Csak az itt felsorolt alkalmak foglalnak napot és perceket. Ha kiveszel egyet, felszabadul a helye; a Strava-előzményed nem változik.")</p>
     @if (Slots.Count>0)
     {
         <ul class="cross-list">
             @foreach(var slot in Slots.OrderBy(s=>s.Day))
             {
                 <li><span><b>@Day(slot.Day) · @Sport(slot.Sport)</b> · @Facts(slot.Minutes,slot.Effort)</span>
-                    <button class="btn btn-link" @onclick="() => RemoveSlot(slot)">@L["Delete"]</button></li>
+                    <button class="btn btn-link" @onclick="() => RemoveSlot(slot)">@T("Remove from week","Kiveszem a hétből")</button></li>
             }
         </ul>
     }
+    <details class="field-extras"><summary>@T("Add a session","Edzés hozzáadása")</summary>
     <fieldset disabled="@busy" class="cross-fields">
         <legend>@T("Add a session", "Edzés hozzáadása")</legend>
         <label>@T("Source", "Mit adsz meg?")<select class="form-select" @bind="past">
@@ -33,10 +34,10 @@
         <label>@T("Duration (min)", "Időtartam (perc)") <input class="form-control" type="number" @bind="minutes" min="5" max="480" /></label>
         <label>@T("Felt effort (1–10)", "Érzett erőfeszítés (1–10)") <input class="form-control" type="number" @bind="effort" min="1" max="10" /><small>@T("1: very light · 5: moderate · 7+: hard","1: nagyon könnyű · 5: közepes · 7-től: nehéz")</small></label>
         <div><button class="diary-button secondary" @onclick="Add">@(past ? T("Add diary entry","Naplóbejegyzés hozzáadása") : T("Reserve each week","Heti alkalom rögzítése"))</button></div>
-    </fieldset>
+    </fieldset></details>
     @if (Entries.Count>0)
     {
-        <p>@T("Your diary and Strava sessions · last 8 weeks", "Edzésnapló és Strava-alkalmak · utolsó 8 hét")</p>
+        <details><summary>@T("Past sessions · not booked in the calendar", "Múltbeli edzések · nem foglalnak helyet a naptárban") (@Entries.Count)</summary>
         <ul class="cross-list">@foreach(var entry in Entries.OrderByDescending(e=>e.Date).Take(allEntries ? int.MaxValue : ShortList))
         {
             <li><span>@Iso(entry.Date) · @Sport(entry.Sport) · @Facts(entry.Minutes,entry.Effort)</span><button class="btn btn-link" disabled="@busy" @onclick="() => Remove(entry)">@L["Delete"]</button></li>
@@ -46,20 +47,21 @@
             <button type="button" class="btn btn-link" aria-expanded="@(allEntries ? "true" : "false")" @onclick="() => allEntries=!allEntries">@(allEntries ? T("Show fewer","Kevesebb mutatása") : T($"Show all {Entries.Count}",$"Mind a {Entries.Count} mutatása"))</button>
         }
         <p>@T("Two consecutive weeks on the same weekday can suggest a routine. Nothing is scheduled until you confirm it.", "Két egymást követő héten azonos napon végzett edzés már utalhat heti rutinra. Csak azt tervezzük be, amit jóváhagysz.")</p>
-        <div class="wizard-actions"><button class="diary-button secondary" disabled="@(busy || Entries.Count<2)" @onclick="Local">@T("Find weekly patterns locally","Ismétlődések keresése helyben")</button>
+        <div class="wizard-actions"><GuardedButton class="diary-button secondary" Reason="@PatternReason" OnClick="Local">@T("Find weekly patterns locally","Ismétlődések keresése helyben")</GuardedButton>
             @if (Planner.CoachAvailable)
             {
-                <button class="diary-button secondary" disabled="@(busy || Entries.Count<2)" @onclick="Recognize">@T("Find weekly patterns with AI","Ismétlődések keresése AI-val")</button>
+                <GuardedButton class="diary-button secondary" Reason="@PatternReason" OnClick="Recognize">@T("Find weekly patterns with AI","Ismétlődések keresése AI-val")</GuardedButton>
             }
         </div>
         @if (Planner.CoachAvailable){<p class="diary-note">@T("AI receives only sport, relative timing, minutes and effort — no names, dates or routes.", "Az AI csak a sportágat, a relatív időzítést, a perceket és az erőfeszítést kapja meg. Nevet, dátumot és útvonalat nem.")</p>}
+        </details>
     }
     <p role="status">@message</p>
     @foreach(var slot in suggestions)
     {
         <button class="diary-button secondary" disabled="@busy" @onclick="() => Confirm(slot)">@T("Use weekly","Hetente beillesztem"): @Day(slot.Day) · @Sport(slot.Sport) · @Facts(slot.Minutes,slot.Effort)</button>
     }
-</details>
+</section>
 
 @code {
     [Parameter, EditorRequired] public List<CrossTrainingSlot> Slots { get; set; } = [];
@@ -75,6 +77,7 @@
     string? message;
     List<CrossTrainingSlot> suggestions=[];
     string T(string en,string hu)=>L.CurrentLanguage=="hu"?hu:en;
+    string? PatternReason=>busy?T("Checking the entries.","Az ellenőrzés folyamatban van."):Entries.Count<2?T("Add at least two past sessions.","Ehhez legalább két múltbeli alkalom kell."):null;
     string Day(int i)=> (L.CurrentLanguage=="hu"?new[]{"Hétfő","Kedd","Szerda","Csütörtök","Péntek","Szombat","Vasárnap"}:SchedulePreferences.DayNames)[i];
     string Sport(CrossSport s)=>CrossTrainingPatterns.Name(s,L.CurrentLanguage=="hu");
     string Facts(int m,int e)=>$"{m} {T("min","perc")} · {e}/10";

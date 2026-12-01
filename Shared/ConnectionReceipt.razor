@@ -7,12 +7,13 @@
         @if (history is { } h)
         {
             var other = Math.Max(0, h.Activities - h.Run.Sessions - h.Ride.Sessions);
-            <p><b>@h.Activities @T("activities loaded from the last 13 weeks", "edzés betöltve az utolsó 13 hétből")</b>
+            <p><b>@h.Activities @T($"activities loaded from the last {StravaHistory.PlanningWeeks} weeks", $"edzés betöltve az utolsó {StravaHistory.PlanningWeeks} hétből")</b>
                 · @T("running", "futás") @h.Run.Sessions · @T("cycling", "kerékpár") @h.Ride.Sessions · @T("other", "egyéb") @other
                 @if (h.Routines.Count > 0) { <span> · @h.Routines.Count @T("recurring sessions found", "ismétlődő edzés felismerve")</span> }</p>
+            @if(h.Truncated){ <p>@T("The activity limit was reached; older weeks may be incomplete.", "Elértük az edzésszámkorlátot; a régebbi hetek hiányosak lehetnek.")</p> }
         }
         else if(error!=null){<p>@error</p>}
-        else{<p role="status">@T("Loading your last 13 weeks…","Az utolsó 13 heted betöltése…")</p>}
+        else{<StravaLoadProgress WeeksRead="weeksRead" />}
     </div>
     <a class="diary-link" href="/activities">@T("View activities", "Edzések megnyitása") →</a>
 </section>
@@ -20,12 +21,15 @@
 @code {
     readonly CancellationTokenSource lifetime=new();
     StravaHistory? history;
+    int weeksRead;
     string? error;
     string T(string en,string hu)=>L.CurrentLanguage=="hu"?hu:en;
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         if(!firstRender)return;
-        try { history=await History.GetAsync(lifetime.Token); }
+        try { history=await History.GetAsync(lifetime.Token, new Progress<int>(n=>{
+            if(!lifetime.IsCancellationRequested && history==null && n>weeksRead){weeksRead=n;StateHasChanged();}
+        })); }
         catch(OperationCanceledException) when(lifetime.IsCancellationRequested){ return; }
         catch(OperationCanceledException){ error=T("Reconnect to see your activities.","Az edzésekhez kapcsolódj újra."); }
         catch(StravaException e){error=e.Failure switch {

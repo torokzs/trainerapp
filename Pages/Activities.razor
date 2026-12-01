@@ -14,13 +14,13 @@
 else
 {
     <div class="activity-toolbar">
-    <p>@T("Your activities are shown directly from Strava, not stored here. Planning uses summaries of the last 13 weeks.", "Az edzéseket közvetlenül a Straváról mutatjuk, nem tároljuk őket. A tervezéshez az utolsó 13 hét összesítését használjuk.")</p>
-    <button class="diary-button" @onclick="() => LoadAsync(1)" disabled="@loading">
+    <p>@T($"Your activities come directly from Strava, not storage here. Planning looks back {StravaHistory.PlanningWeeks} weeks.", $"Az edzéseket közvetlenül a Straváról mutatjuk, nem tároljuk őket. A tervezéshez az utolsó {StravaHistory.PlanningWeeks} hét előzményeit nézzük.")</p>
+    <GuardedButton class="diary-button" OnClick="() => LoadAsync(1)" Reason="@(loading ? T("Activities are already loading.", "A tevékenységek betöltése már folyamatban van.") : null)">
         @(loaded ? T("Refresh from Strava", "Frissítés a Straváról") : T("Show my Strava activities", "Strava-tevékenységeim megjelenítése"))
-    </button></div>
+    </GuardedButton></div>
     @if (loading)
     {
-        <p role="status">@T("Loading your activities…", "Tevékenységek betöltése…")</p>
+        <StravaLoadProgress Text="@T("Loading your activities…", "Tevékenységek betöltése…")" />
     }
     @if (error != null)
     {
@@ -69,9 +69,9 @@ else
             </div>
         }
         <nav class="d-flex gap-3 align-items-center" aria-label="@T("Activity pages", "Tevékenységoldalak")">
-            <button class="btn btn-outline-secondary" disabled="@(page <= 1)" @onclick="() => LoadAsync(page - 1)">@L["Previous"]</button>
+            <GuardedButton class="btn btn-outline-secondary" Reason="@(page <= 1 ? T("This is the first page.", "Ez az első oldal.") : null)" OnClick="() => LoadAsync(page - 1)">@L["Previous"]</GuardedButton>
             <span>@L["Page"] @(page)</span>
-            <button class="btn btn-outline-secondary" disabled="@(rows.Count < StravaService.PageSize)" @onclick="() => LoadAsync(page + 1)">@L["Next"]</button>
+            <GuardedButton class="btn btn-outline-secondary" Reason="@(rows.Count < StravaService.PageSize ? T("There are no more activities.", "Nincs több tevékenység.") : null)" OnClick="() => LoadAsync(page + 1)">@L["Next"]</GuardedButton>
         </nav>
     }
 }

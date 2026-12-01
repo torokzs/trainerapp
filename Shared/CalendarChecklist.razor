@@ -25,7 +25,10 @@
                         @Row(i, title, detail, status)<span class="step-action" aria-hidden="true">→</span>
                     </a>
                 }
-                else { <div>@Row(i, title, detail, status)</div> }
+                else {
+                    var why = T($"First: {Steps[Next].Title}.", $"Előbb: {Steps[Next].Title}.");
+                    <div class="guarded-control" tabindex="0" aria-disabled="true" aria-describedby="@($"setup-hint-{i}")">@Row(i, title, detail, status)<span class="guard-hint" id="@($"setup-hint-{i}")">@why</span></div>
+                }
             </li>
         }
     </ol>

@@ -15,7 +15,7 @@ public sealed record CalendarSetup(Goal? Race, Goal? MissingHistory, bool Review
         var reviewed = false;
         if (!string.IsNullOrEmpty(schedule) && races.All(g => g.SchedulePreferencesJson == schedule))
         {
-            try { reviewed = SchedulePreferences.FromJson(schedule).MaxMinutesPerWeek is >= 15 and <= 3600; }
+            try { reviewed = SchedulePreferences.FromJson(schedule).WeeklyLimit is >= 15 and <= 3600; }
             catch (System.Text.Json.JsonException) { /* The schedule editor reports unreadable settings and offers re-entry. */ }
         }
         return new(races.FirstOrDefault(), missing, reviewed);

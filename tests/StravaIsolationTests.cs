@@ -110,20 +110,23 @@ public sealed class StravaIsolationTests : IDisposable
     public async Task HistoryReadsNewestFirstStopsAtTheCutoffAndOnlyDropsTheOldestWeeks()
     {
         var a = await Login("a");
-        provider.HistoryRows = 250; // one run a day, newest first
+        provider.HistoryRows = 300; // one run a day, newest first
         var today = DateTime.UtcNow.Date;
-        var (rows, truncated) = await service.ReadHistoryAsync(a, DateOnly.FromDateTime(today).AddDays(-150), default);
-        Assert.Equal(2, provider.Queries.Count);
+        var dates = new List<DateOnly>();
+        var (rows, truncated) = await service.ReadHistoryAsync(a, DateOnly.FromDateTime(today).AddDays(-223), default, dates.Add);
+        Assert.Equal(3, provider.Queries.Count);
+        Assert.Equal(new[]{99,199,299}.Select(i=>DateOnly.FromDateTime(today.AddDays(-i))),dates);
         Assert.All(provider.Queries, q => { Assert.DoesNotContain("after=", q); Assert.Contains("before=", q); Assert.Contains("per_page=100", q); });
         Assert.False(truncated);
-        Assert.Equal(151, rows.Count);
-        Assert.Equal(today.AddDays(-150), rows.Min(r => r.LocalStart).Date);
+        Assert.Equal(224, rows.Count);
+        Assert.Equal(today.AddDays(-223), rows.Min(r => r.LocalStart).Date);
+        Assert.Equal(32, StravaHistory.Build(rows,today,false).Run.RegularWeeks);
 
-        provider.HistoryRows = 1000;
-        (rows, truncated) = await service.ReadHistoryAsync(a, DateOnly.FromDateTime(today).AddDays(-900), default);
+        provider.HistoryRows = 1200;
+        (rows, truncated) = await service.ReadHistoryAsync(a, DateOnly.FromDateTime(today).AddDays(-1100), default);
         Assert.True(truncated);
-        Assert.Equal(6, provider.Queries.Count);
-        Assert.Equal(400, rows.Count);
+        Assert.Equal(13, provider.Queries.Count);
+        Assert.Equal(1000, rows.Count);
         Assert.Equal(today, rows.Max(r => r.LocalStart).Date);
 
         provider.WrongAthlete = true;

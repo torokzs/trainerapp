@@ -2,6 +2,14 @@ namespace TrainerApp.Models;
 
 public class Goal
 {
+    public static bool IsGeneratedName(string name)
+    {
+        var parts = name.Split(" · ");
+        return parts is [("🏃 Futás" or "🏃 Running" or "🚴 Kerékpározás" or "🚴 Cycling"), var distance]
+            && distance.EndsWith(" km", StringComparison.Ordinal)
+            && double.TryParse(distance[..^3].Replace(',', '.'), System.Globalization.NumberStyles.AllowDecimalPoint,
+                System.Globalization.CultureInfo.InvariantCulture, out _);
+    }
     public int Id { get; set; }
     public int UserId { get; set; }
     public string Name { get; set; } = string.Empty;

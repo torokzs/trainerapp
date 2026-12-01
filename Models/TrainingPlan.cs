@@ -6,6 +6,7 @@ public class TrainingPlan
     public int UserId { get; set; }
     public int GoalId { get; set; }
     public bool ManualBaseline { get; set; }
+    public bool NeedsRebuild { get; set; }
     public string Name { get; set; } = string.Empty;
     public TrainingMethodology Methodology { get; set; } = TrainingMethodology.Polarized;
     public string? AiDescription { get; set; }

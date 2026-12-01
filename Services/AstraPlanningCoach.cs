@@ -46,7 +46,7 @@ public sealed class AstraPlanningCoach(HttpClient http, IOptions<AzureOpenAISett
                 recentSameDistanceResultMinutes = goal.RecentResultMinutes },
             athleteEnteredHistoryBySport = history,
             stravaHistoryLast90Days = StravaAggregates(strava),
-            futureWeeklyLimitsForAllSports = new { minutes = prefs.MaxMinutesPerWeek, sessions = prefs.MaxSessionsPerWeek },
+            futureWeeklyLimitsForAllSports = new { minutes = prefs.WeeklyLimit, automaticMinutes = !prefs.MaxMinutesPerWeek.HasValue, sessions = prefs.MaxSessionsPerWeek },
             confirmedWeeklyOtherTraining = prefs.CrossTraining.Select(s =>
                 new { dayMondayIsOne = s.Day + 1, sport = s.Sport.ToString(), minutes = s.Minutes, selfRatedEffort = s.Effort }),
             selectedMethod = method.ToString(),
@@ -79,6 +79,8 @@ public sealed class AstraPlanningCoach(HttpClient http, IOptions<AzureOpenAISett
             weeks. Do not present an incomplete week's total as a full week or calculate a percentage from a missing or zero baseline.
             Use its sport mix and intensity split; account for recurring other training such as Pilates or basketball by its
             intensity: easy sessions support recovery and mobility, hard ones add fatigue and need space around key sessions.
+            Historical routines are not bookings. Only confirmedWeeklyOtherTraining reserves time in the future;
+            never subtract or recommend a historical routine that the athlete left out of the weekly schedule.
             Where more than one sport is reported, distinguish their usual split from the actual planned minutes by sport.
             When confirmed other training occurs, explain its time and recovery implications using its effort rating;
             those separate reservations are not running/cycling minutes.
@@ -95,6 +97,7 @@ public sealed class AstraPlanningCoach(HttpClient http, IOptions<AzureOpenAISett
     // Statistical summaries only: no names, ids, dates, routes, coordinates or heart-rate values.
     internal static object? StravaAggregates(StravaHistory? h)
     {
+        h = h?.RecentForCoach;
         if (h is not { Activities: > 0 }) return null;
         object? Discipline(DisciplineHistory d) => d.Sessions == 0 ? null : new
         {
@@ -102,7 +105,7 @@ public sealed class AstraPlanningCoach(HttpClient http, IOptions<AzureOpenAISett
             minutesPerWeekLast4Weeks = d.MinutesPerWeek,
             kmPerWeekLast4Weeks = d.KmPerWeek,
             sessionsPerWeekLast4Weeks = d.SessionsPerWeek,
-            averageMinutesPerWeek13Weeks = d.AverageMinutes13Weeks,
+            averageMinutesPerWeek13Weeks = d.AverageWeeklyMinutes,
             longestSessionMinutesLast6Weeks = d.LongestMinutes,
             longestSessionKmLast6Weeks = d.LongestKm,
             consecutiveRegularWeeks = d.RegularWeeks,
