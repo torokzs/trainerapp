@@ -6,6 +6,7 @@ using TrainerApp.Data;
 using TrainerApp.Services;
 
 var builder = WebApplication.CreateBuilder(args);
+builder.Services.AddAppTelemetry(builder.Configuration);
 builder.Services.AddRazorPages();
 builder.Services.AddServerSideBlazor();
 builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme).AddCookie(options =>
@@ -116,6 +117,7 @@ app.Use(async (ctx, next) =>
     await next();
 });
 app.UseAuthentication();
+app.UseTelemetryUser();
 app.UseAuthorization();
 
 var stateCookieName = app.Environment.IsDevelopment() ? "TrainerApp.OAuthState" : "__Host-TrainerApp.OAuthState";
@@ -135,24 +137,32 @@ app.MapGet("/strava/login", (HttpContext ctx, StravaService strava) =>
     return Results.Redirect(strava.GetAuthorizationUrl(state));
 });
 
-app.MapGet("/strava/callback", async (HttpContext ctx, StravaService strava, StravaLogins logins) =>
+app.MapGet("/strava/callback", async (HttpContext ctx, StravaService strava, StravaLogins logins, AppTelemetry telemetry) =>
 {
     var state = ctx.Request.Query["state"].ToString();
     if (state.Length != 64 || !ctx.Request.Cookies.TryGetValue(stateCookieName, out var savedState) || savedState != state)
+    {
+        telemetry.EventFor(null, "StravaConnectFailed", ("reason", "InvalidState"));
         return Results.LocalRedirect("/?error=invalid_state");
+    }
     ctx.Response.Cookies.Delete(stateCookieName, BrowserCookie(ctx, TimeSpan.Zero));
     var code = ctx.Request.Query["code"].ToString();
     if (string.IsNullOrWhiteSpace(code) || ctx.Request.Query.ContainsKey("error"))
+    {
+        telemetry.EventFor(null, "StravaConnectFailed", ("reason", "Declined"));
         return Results.LocalRedirect("/?error=no_code");
+    }
     try
     {
         var login = await strava.SignInAsync(code, ctx.RequestAborted);
         logins.End(ctx.User);
         await ctx.SignInAsync(login.Principal(), new AuthenticationProperties { IsPersistent = true, ExpiresUtc = login.ExpiresAt });
+        telemetry.EventFor(login.UserId, "StravaConnected");
         return Results.LocalRedirect("/?connected=1");
     }
     catch (StravaException e)
     {
+        telemetry.EventFor(null, "StravaConnectFailed", ("reason", e.Failure));
         return Results.LocalRedirect(e.Failure == StravaFailure.RateLimited ? "/?error=rate_limited" : "/?error=auth_failed");
     }
 });

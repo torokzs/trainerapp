@@ -5,6 +5,7 @@
 @inject AuthenticationStateProvider Authentication
 @inject StravaLogins Logins
 @inject NavigationManager Navigation
+@inject AppTelemetry Telemetry
 
 <PageTitle>TrainerApp</PageTitle>
 
@@ -28,7 +29,16 @@ else
                 {
                     <p class="alert alert-info" role="status">@(Hu ? "A munkameneted véget ért. A folytatáshoz kapcsolódj újra a Stravához." : "Your session ended. Reconnect with Strava to continue.")</p>
                 }
-                @Body
+                <TrackedErrorBoundary @ref="boundary">
+                    <ChildContent>@Body</ChildContent>
+                    <ErrorContent>
+                        <section class="page-failure" role="alert">
+                            <h2>@(Hu ? "Hoppá, ez most nem sikerült" : "Something went wrong")</h2>
+                            <p>@(Hu ? "A hibát rögzítettük, hogy javítani tudjuk. Az adataid biztonságban vannak." : "We logged the error so it can be fixed. Your data is safe.")</p>
+                            <button type="button" class="btn btn-primary" @onclick="Recover">@(Hu ? "Újrapróbálom" : "Try again")</button>
+                        </section>
+                    </ErrorContent>
+                </TrackedErrorBoundary>
             </article>
         </main>
     </div>
@@ -39,11 +49,27 @@ else
     private int revision;
     private CancellationTokenRegistration loginEnded;
     private bool Hu => L.CurrentLanguage == "hu";
+    private TrackedErrorBoundary? boundary;
+    private bool pageTracked;
 
     protected override Task OnInitializedAsync()
     {
         Authentication.AuthenticationStateChanged += OnIdentityChanged;
+        Navigation.LocationChanged += OnLocationChanged;
         return InitializeAsync(Authentication.GetAuthenticationStateAsync());
+    }
+
+    private void OnLocationChanged(object? sender, LocationChangedEventArgs e)
+    {
+        Telemetry.PageView(new Uri(e.Location).AbsolutePath);
+        // A failed page must not block the next one.
+        _ = InvokeAsync(() => boundary?.Recover());
+    }
+
+    private void Recover()
+    {
+        Telemetry.Event("PageRecovered", ("page", AppTelemetry.NormalizePath(new Uri(Navigation.Uri).AbsolutePath)));
+        boundary?.Recover();
     }
 
     private void OnIdentityChanged(Task<AuthenticationState> state) =>
@@ -73,6 +99,15 @@ else
         ready = true;
     }
 
+    // Prerendering never runs OnAfterRender, so each visit is counted once, by the live circuit, with its user ID.
+    protected override void OnAfterRender(bool firstRender)
+    {
+        if (pageTracked || !ready) return;
+        pageTracked = true;
+        Telemetry.PageView(new Uri(Navigation.Uri).AbsolutePath);
+        if (Session.Login != null) Telemetry.Event("SessionStarted", ("language", L.CurrentLanguage));
+    }
+
     private string LanguageLink(string language) =>
         $"/set-language/{language}?returnUrl={Uri.EscapeDataString(new Uri(Navigation.Uri).AbsolutePath)}";
 
@@ -80,6 +115,7 @@ else
     {
         disposed = true;
         Authentication.AuthenticationStateChanged -= OnIdentityChanged;
+        Navigation.LocationChanged -= OnLocationChanged;
         loginEnded.Dispose();
     }
 }

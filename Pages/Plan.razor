@@ -4,6 +4,7 @@
 @using System.Globalization
 @inject NavigationManager Nav
 @inject ILogger<Plan> Log
+@inject AppTelemetry Telemetry
 @inject TrainingPlanGenerator Planner
 @inject StravaHistoryService History
 
@@ -347,7 +348,7 @@
             loadError = false;
             ready = true;
         }
-        catch (Exception ex) { Log.LogError(ex, "Could not load the training calendar"); loadError = true; }
+        catch (Exception ex) { Telemetry.Exception(ex, "CalendarLoad"); loadError = true; }
         finally { busy = false; }
     }
 
@@ -363,6 +364,7 @@
     {
         if(busy || editing!=null) return;
         await LoadWeekAsync(start);
+        Telemetry.Event("CalendarWeekOpened", ("weeksFromNow", (int)Math.Round((start - Monday(DateTime.Today)).TotalDays / 7)));
         if(!loadError) await weekHeading.FocusAsync();
     }
     private Task PickDate(ChangeEventArgs args) =>
@@ -414,12 +416,13 @@
             var index=plans.FindIndex(p=>p.Id==plan.Id);
             if(index>=0) plans[index]=plans[index] with { Notes=notes };
             coachMessage=T("Assessment updated.", "Az értékelés frissült.");
+            Telemetry.Event("AiAssessmentRefreshed", ("method", plan.Method));
         }
-        catch (PlanInputException ex) { coachMessage=ex.Message; }
+        catch (PlanInputException ex) { coachMessage=ex.Message; Telemetry.Event("AiAssessmentBlocked", ("reason", ex.Message)); }
         catch (OperationCanceledException) when (login.Ended.IsCancellationRequested) { coachMessage=L["PleaseConnect"]; }
         catch (Exception ex) when (ex is HttpRequestException or StravaException or OperationCanceledException or System.Data.Common.DbException or System.Text.Json.JsonException)
         {
-            Log.LogWarning(ex, "Could not refresh the calendar explanation");
+            Telemetry.Exception(ex, "AiAssessment");
             coachMessage=T("Couldn't refresh the assessment. Try again later; your plan is unchanged.", "Az értékelést most nem sikerült frissíteni. Próbáld újra később; a terved nem változott.");
         }
         finally { coachHistoryWeeks=null; refreshingId=null; busy=false; }
@@ -457,8 +460,10 @@
             var plan = plans[index];
             plans[index] = plan with { Completed = plan.Completed + (w.IsCompleted ? 1 : -1) };
             notice = w.IsCompleted ? T("Workout completed.", "Edzés teljesítve.") : T("Marked as planned.", "Ismét tervezett edzés.");
+            Telemetry.Event(w.IsCompleted ? "WorkoutCompleted" : "WorkoutReopened", ("type", w.WorkoutType), ("sport", w.SportType),
+                ("daysFromPlan", (DateTime.Today - w.ScheduledDate.Date).Days));
         }
-        catch (Exception) { notice = L["ErrorSave"]; }
+        catch (Exception ex) { Telemetry.Exception(ex, "WorkoutToggle"); notice = L["ErrorSave"]; }
         finally { busy = false; }
     }
 
@@ -537,6 +542,7 @@
                     .SetProperty(w => w.Description, description)
                     .SetProperty(w => w.UpdatedAt, now));
             if (rows != 1) { notice = L["ErrorSave"]; return; }
+            var previousMinutes = workout.TargetDurationMinutes;
             workout.TargetDurationMinutes = editMinutes;
             workout.TargetDistanceKm = editKm;
             workout.TargetPace = pace;
@@ -544,8 +550,9 @@
             await RefreshCycles(db,athleteId);
             CloseEdit();
             notice = T("Workout updated.", "Edzés módosítva.");
+            Telemetry.Event("WorkoutEdited", ("type", workout.WorkoutType), ("sport", workout.SportType), ("minutesChange", (editMinutes ?? 0) - (previousMinutes ?? 0)));
         }
-        catch (Exception) { notice = L["ErrorSave"]; }
+        catch (Exception ex) { Telemetry.Exception(ex, "WorkoutEdit"); notice = L["ErrorSave"]; }
         finally { busy = false; }
     }
 }

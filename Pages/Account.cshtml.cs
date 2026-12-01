@@ -8,7 +8,7 @@ namespace TrainerApp.Pages;
 
 [Authorize]
 [ResponseCache(Location = ResponseCacheLocation.None, NoStore = true)]
-public sealed class AccountModel(StravaLogins logins, StravaService strava, StravaHistoryService history) : PageModel
+public sealed class AccountModel(StravaLogins logins, StravaService strava, StravaHistoryService history, AppTelemetry telemetry) : PageModel
 {
     public bool Hu => Request.Cookies["Lang"] == "hu";
     public string T(string en, string hu) => Hu ? hu : en;
@@ -16,12 +16,16 @@ public sealed class AccountModel(StravaLogins logins, StravaService strava, Stra
     public string? Error { get; private set; }
     [BindProperty] public bool ConfirmDelete { get; set; }
 
-    public async Task<IActionResult> OnPostLogoutAsync() => await LeaveAsync("/");
-    public async Task<IActionResult> OnPostSwitchAsync() => await LeaveAsync("/strava/login");
+    public async Task<IActionResult> OnPostLogoutAsync() => await LeaveAsync("/", "SignedOut");
+    public async Task<IActionResult> OnPostSwitchAsync() => await LeaveAsync("/strava/login", "AccountSwitched");
 
-    private async Task<IActionResult> LeaveAsync(string destination)
+    private async Task<IActionResult> LeaveAsync(string destination, string? eventName = null)
     {
-        if (logins.Resolve(User) is { } login) history.Forget(login);
+        if (logins.Resolve(User) is { } login)
+        {
+            history.Forget(login);
+            if (eventName != null) telemetry.EventFor(login.UserId, eventName);
+        }
         logins.End(User);
         await HttpContext.SignOutAsync();
         return LocalRedirect(destination);
@@ -38,11 +42,13 @@ public sealed class AccountModel(StravaLogins logins, StravaService strava, Stra
         try
         {
             await strava.RevokeAndDeleteAsync(login, HttpContext.RequestAborted);
+            telemetry.EventFor(login.UserId, "AccountDeleted");
             history.Forget(login);
             return await LeaveAsync("/");
         }
         catch (StravaException e)
         {
+            telemetry.EventFor(login.UserId, "AccountDeleteFailed", ("reason", e.Failure));
             Error = e.Failure switch
             {
                 StravaFailure.OwnershipConflict => T("A legacy plan has inconsistent ownership. Nothing was deleted; contact the administrator for review.",

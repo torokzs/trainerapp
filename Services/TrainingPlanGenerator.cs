@@ -7,6 +7,9 @@ namespace TrainerApp.Services;
 /// <summary>Steps of building a calendar, reported to the progress bar.</summary>
 public enum PlanBuildStage { Calculating, AiReview, Refining, AiExplanation, Saving }
 
+/// <summary>What a calendar build produced, for product telemetry (no personal data).</summary>
+public sealed record PlanBuildOutcome(int Events, int Workouts, string Methods, string AiReview, string AiExplanation);
+
 public class TrainingPlanGenerator(IDbContextFactory<AppDbContext> factory, AstraPlanningCoach coach)
 {
     public bool CoachAvailable => coach.IsConfigured;
@@ -46,7 +49,7 @@ public class TrainingPlanGenerator(IDbContextFactory<AppDbContext> factory, Astr
         return updated;
     }
 
-    public async Task GenerateAsync(int userId, IReadOnlyCollection<int> ids, SchedulePreferences prefs, string language,
+    public async Task<PlanBuildOutcome> GenerateAsync(int userId, IReadOnlyCollection<int> ids, SchedulePreferences prefs, string language,
         bool requestCoach, bool replaceLegacy, StravaHistory? history = null, Func<PlanBuildStage, Task>? progress = null)
     {
         async Task Report(PlanBuildStage stage) { if (progress != null) await progress(stage); }
@@ -67,6 +70,7 @@ public class TrainingPlanGenerator(IDbContextFactory<AppDbContext> factory, Astr
         await Report(PlanBuildStage.Calculating);
         var draft = RaceCalendar.Preview(selected, prefs, today, hu, completed);
         string? aiReview = null;
+        var reviewState = requestCoach && coach.IsConfigured ? "unavailable" : "off";
         if (requestCoach && coach.IsConfigured)
         {
             // The AI coach checks the calculated calendar; its changes are applied within the calendar's safety limits.
@@ -75,6 +79,7 @@ public class TrainingPlanGenerator(IDbContextFactory<AppDbContext> factory, Astr
             if (review != null)
             {
                 aiReview = review.Summary;
+                reviewState = review.Overrides.IsEmpty ? "unchanged" : "changed";
                 if (!review.Overrides.IsEmpty)
                 {
                     await Report(PlanBuildStage.Refining);
@@ -88,6 +93,8 @@ public class TrainingPlanGenerator(IDbContextFactory<AppDbContext> factory, Astr
         var retained = completed.Where(w => w.ScheduledDate >= today && ids.Contains(w.TrainingPlan.GoalId))
             .ToLookup(w => w.TrainingPlan.GoalId);
         var jointCalendar = schedule.Values.SelectMany(rows => rows).Concat(retained.SelectMany(rows => rows)).ToList();
+        var methods = new List<string>();
+        var explanations = new List<CoachNoteStatus>();
         foreach (var g in all)
         {
             g.IsActive = ids.Contains(g.Id);
@@ -121,6 +128,8 @@ public class TrainingPlanGenerator(IDbContextFactory<AppDbContext> factory, Astr
                 ? await coach.ExplainAsync(g, selected, prefs, advice.Method.Value, today, hu,
                     schedule[g.Id].Concat(retained[g.Id]), jointCalendar, history, advice.PhasePlan, draft.Warnings)
                 : (CoachNoteStatus.NotRequested, null);
+            methods.Add(advice.Method.Value.ToString());
+            explanations.Add(status);
             plan.AiDescription = PlanExplanation.Store(advice.Reason + "\n" + advice.Limitation, status, note,
                 phasePlan: advice.PhasePlan, warnings: draft.Warnings, aiReview: aiReview);
             g.SchedulePreferencesJson = prefs.ToJson();
@@ -129,5 +138,7 @@ public class TrainingPlanGenerator(IDbContextFactory<AppDbContext> factory, Astr
         // EF persists removals and replacements together; no partial calendar on error.
         await Report(PlanBuildStage.Saving);
         await db.SaveChangesAsync();
+        return new PlanBuildOutcome(selected.Count, schedule.Values.Sum(rows => rows.Count), string.Join(",", methods), reviewState,
+            string.Join(",", explanations.Distinct()));
     }
 }

@@ -3,6 +3,7 @@
 @inject UserSessionService Session
 @inject StravaService Strava
 @inject LocalizationService L
+@inject AppTelemetry Telemetry
 
 <PageTitle>@L["Activities"] — TrainerApp</PageTitle>
 <div class="diary activities-page" lang="@L.CurrentLanguage">
@@ -115,7 +116,7 @@ else
             }
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested) { }
-        catch (StravaException e) { error = e; }
+        catch (StravaException e) { error = e; Telemetry.Event("ActivitiesFailed", ("reason", e.Failure), ("page", requestedPage)); }
         finally { loading = false; }
     }
 

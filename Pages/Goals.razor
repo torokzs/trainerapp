@@ -6,6 +6,7 @@
 @inject NavigationManager Nav
 @inject LocalizationService L
 @inject ILogger<Goals> Log
+@inject AppTelemetry Telemetry
 @inject StravaHistoryService HistorySource
 @implements IDisposable
 
@@ -562,16 +563,19 @@ else
         if(error==null) focusedError=null;
         if(!firstRender) return;
         if(!Session.IsLoggedIn){ stravaLoading=false; return; }
+        var loadTimer=System.Diagnostics.Stopwatch.StartNew();
         try { strava=await HistorySource.GetAsync(lifetime.Token, new Progress<int>(n=>{
             if(!lifetime.IsCancellationRequested && stravaLoading && n>weeksRead){weeksRead=n;StateHasChanged();}
-        })); }
+        }));
+            Telemetry.Event("StravaHistoryLoaded", ("activities", strava?.Activities), ("truncated", strava?.Truncated), ("seconds", Math.Round(loadTimer.Elapsed.TotalSeconds, 1)), ("hasData", strava != null));
+        }
         catch(OperationCanceledException) when(lifetime.IsCancellationRequested){ return; }
-        catch(OperationCanceledException){ stravaError=T("Your Strava session ended. Reconnect to use your training history.","A Strava-kapcsolat megszakadt. Az edzésmúlthoz csatlakozz újra."); }
-        catch(StravaException e){ stravaError=e.Failure switch {
+        catch(OperationCanceledException){ Telemetry.Event("StravaHistoryFailed", ("reason", "SessionEnded")); stravaError=T("Your Strava session ended. Reconnect to use your training history.","A Strava-kapcsolat megszakadt. Az edzésmúlthoz csatlakozz újra."); }
+        catch(StravaException e){ Telemetry.Event("StravaHistoryFailed", ("reason", e.Failure)); stravaError=e.Failure switch {
             StravaFailure.RateLimited=>T("Strava's request limit was reached. Fill in the values yourself or reload in 15 minutes.","Elértük a Strava kérési korlátját. Töltsd ki kézzel, vagy 15 perc múlva töltsd újra az oldalt."),
             StravaFailure.Reconnect or StravaFailure.Permission=>T("Reconnect Strava and allow activity access to use your history.","Az edzésmúlthoz csatlakoztasd újra a Stravát, és engedélyezd az edzések olvasását."),
             _=>T("Strava history couldn't be loaded. You can still enter the values yourself.","Nem sikerült betölteni a Strava-előzményeket. Az értékeket kézzel is megadhatod.")}; }
-        catch(HttpRequestException){ stravaError=T("Strava history couldn't be loaded. You can still enter the values yourself.","Nem sikerült betölteni a Strava-előzményeket. Az értékeket kézzel is megadhatod."); }
+        catch(HttpRequestException ex){ Telemetry.Exception(ex, "StravaHistory"); stravaError=T("Strava history couldn't be loaded. You can still enter the values yourself.","Nem sikerült betölteni a Strava-előzményeket. Az értékeket kézzel is megadhatod."); }
         stravaLoading=false;
         // The saved schedule must be loaded before routines are placed into it.
         try { await ready; } catch(Exception) { return; }
@@ -604,6 +608,7 @@ else
         if(d.RegularWeeks>0 && !(form.BaseWeeks>=d.RegularWeeks)) form.BaseWeeks=pBase=d.RegularWeeks;
         if(d.LongestKm>=.1) form.LongestKm=pKm=Math.Round(d.LongestKm,1);
         prefillSport=form.SportType; correcting=false;
+        Telemetry.Event("StravaValuesRestored");
     }
     SchedulePreferences EffectivePrefs => RaceAdvisor.ResolveBudget(prefs, SelectedGoals);
     string? BusyReason => busy ? T("Please wait for the current operation.", "Várd meg a folyamatban lévő műveletet.") : null;
@@ -793,6 +798,7 @@ else
             return;
         }
         FixedChanged(); routineMessage=T($"{Routine(r)} added to every week.",$"{Routine(r)} bekerült minden hétbe.");
+        Telemetry.Event("FixedSessionAdded", ("sport", r.Slot.Sport), ("minutes", r.Slot.Minutes), ("effort", r.Slot.Effort));
     }
     void Prefill()
     {
@@ -921,10 +927,12 @@ else
             }
             if (!goals.Any(old => old.Id == g.Id && old.TrainingPlan != null)) g.SchedulePreferencesJson = null;
             await db.SaveChangesAsync(); selected.Add(g.Id); form.Id=g.Id; await Load();
+            Telemetry.Event("RaceSaved", ("step", raceOnly ? "race" : "base"), ("sport", g.SportType), ("km", g.TargetDistanceKm), ("new", newRace),
+                ("weeksToRace", (int)((g.EventDate - DateTime.Today).TotalDays / 7)), ("targetTime", g.TargetTime != null), ("stretchTime", g.StretchTime != null));
             if (raceOnly) { MoveTo(2); return; }
             form=null; ForgetPrefill(); MoveTo(3); PlaceRoutines(); PrefillOther();
             notice=T("Event saved.","Esemény mentve.");
-        } catch(DbUpdateException ex){Log.LogError(ex,"Could not save event"); error=T("The event could not be saved.","Az eseményt nem sikerült menteni.");}
+        } catch(DbUpdateException ex){Telemetry.Exception(ex,"RaceSave"); error=T("The event could not be saved.","Az eseményt nem sikerült menteni.");}
         finally{busy=false;}
     }
     async Task Delete(int id)
@@ -939,6 +947,7 @@ else
             foreach(var p in otherPlans) p.NeedsRebuild=true;
         }
         db.Goals.Remove(goal); await db.SaveChangesAsync();
+        Telemetry.Event("RaceDeleted", ("sport", goal.SportType), ("km", goal.TargetDistanceKm), ("hadPlan", goal.IsActive));
         selected.Remove(id);prefs.MethodChoices.Remove(id);deleteId=null;
         bool editedThis = form?.Id == id;
         await Load();
@@ -973,9 +982,11 @@ else
                 }
                 await db.SaveChangesAsync();
                 foreach (var g in SelectedGoals) g.SchedulePreferencesJson=json;
+                Telemetry.Event("ScheduleConfirmed", ("events", selected.Count), ("fixedSessions", prefs.CrossTraining.Count),
+                    ("warnings", draftWarnings.Count), ("error", error != null));
             }
         }
-        catch(System.Data.Common.DbException ex){Log.LogError(ex,"Could not load planning history");error=T("Couldn't load your calendar. Try again.","Nem sikerült betölteni a naptáradat. Próbáld újra.");}
+        catch(System.Data.Common.DbException ex){Telemetry.Exception(ex,"ScheduleReview");error=T("Couldn't load your calendar. Try again.","Nem sikerült betölteni a naptáradat. Próbáld újra.");}
         finally{busy=false;}
     }
     async Task ReviewOne(int id)
@@ -989,6 +1000,7 @@ else
     {
         if (!RaceAdvisor.CanChoose(goal,EffectivePrefs,DateTime.Today,method)) return;
         prefs.MethodChoices[goal.Id]=method; Preview();
+        Telemetry.Event("MethodChosen", ("method", method), ("sport", goal.SportType), ("km", goal.TargetDistanceKm));
     }
     void Preview()
     {
@@ -1012,19 +1024,23 @@ else
     {
         if(GenerateReason!=null || Session.CurrentUserId is not int uid)return;
         busy=Session.IsGeneratingPlan=true;error=notice=null;
+        var timer=System.Diagnostics.Stopwatch.StartNew();
         try
         {
-            await Planner.GenerateAsync(uid,selected.ToArray(),prefs,L.CurrentLanguage,coach,replaceLegacy,strava,async stage =>
+            var outcome=await Planner.GenerateAsync(uid,selected.ToArray(),prefs,L.CurrentLanguage,coach,replaceLegacy,strava,async stage =>
             {
                 buildStage=stage;
                 StateHasChanged();
                 // Let the renderer push the new step before the next (possibly slow) step starts.
                 await Task.Delay(30);
             });
+            Telemetry.Event("PlanBuilt", ("events", outcome.Events), ("workouts", outcome.Workouts), ("methods", outcome.Methods),
+                ("aiRequested", coach), ("aiReview", outcome.AiReview), ("aiExplanation", outcome.AiExplanation),
+                ("fixedSessions", prefs.CrossTraining.Count), ("seconds", Math.Round(timer.Elapsed.TotalSeconds, 1)));
             Nav.NavigateTo("/");
         }
-        catch(PlanInputException ex){error=ex.Message;}
-        catch(DbUpdateException ex){Log.LogError(ex,"Could not save calendar");error=L["ErrorGenerate"];}
+        catch(PlanInputException ex){Telemetry.Event("PlanBlocked", ("reason", ex.Message));error=ex.Message;}
+        catch(DbUpdateException ex){Telemetry.Exception(ex,"PlanSave");error=L["ErrorGenerate"];}
         finally{busy=Session.IsGeneratingPlan=false;buildStage=null;}
     }
 }

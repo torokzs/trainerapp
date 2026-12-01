@@ -863,3 +863,7 @@ details.plan-warnings summary { cursor: pointer; min-height: 44px; padding-block
     .phase-line > span { flex-direction: row; justify-content: space-between; align-items: baseline; gap: .5rem; flex-grow: 0 !important; flex-basis: auto; }
 }
 @media (prefers-reduced-motion: reduce) { .week-day { transition: none; } }
+/* Page failure (TrackedErrorBoundary) */
+.page-failure { max-width: 36rem; margin: clamp(1rem, 6vh, 4rem) auto; padding: 1.5rem 1.6rem; background: var(--surface); border: 1px solid var(--diary-rule); border-left: .35rem solid var(--track); border-radius: var(--corner); }
+.page-failure h2 { font-size: 1.25rem; margin-bottom: .4rem; }
+.page-failure p { color: var(--diary-muted); }
