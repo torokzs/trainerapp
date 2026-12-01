@@ -33,6 +33,13 @@ public class SchedulePreferences
         copy.CalculatedMinutesPerWeek = minutes;
         return copy;
     }
+
+    internal SchedulePreferences WithCross(List<CrossTrainingSlot> slots)
+    {
+        var copy = (SchedulePreferences)MemberwiseClone();
+        copy.CrossTraining = slots;
+        return copy;
+    }
     /// <summary>Optional manual history for the other sport on a single-sport plan, never training capacity.</summary>
     public int? OtherSportMinutesPerWeek { get; set; }
     /// <summary>Missing goal IDs use the independent recommendation.</summary>
@@ -41,6 +48,12 @@ public class SchedulePreferences
     public DateTime? CrossTrainingFrom { get; set; }
     /// <summary>Recurring Strava sessions were offered once; later edits by the athlete are kept.</summary>
     public bool StravaRoutinesReviewed { get; set; }
+    /// <summary>Maximum heart rate for training zones; prefilled from Strava, editable by the athlete.</summary>
+    public int? MaxHeartRate { get; set; }
+    /// <summary>Best recent Strava run for pace targets.</summary>
+    public RunBenchmark? RunReference { get; set; }
+    /// <summary>Seasonal sports from Strava (e.g. winter trainer rides) mixed into easy days of a run plan.</summary>
+    public List<SeasonalActivity> SeasonalActivities { get; set; } = [];
 
     // Day name helpers
     public static readonly string[] DayNames = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -55,6 +68,7 @@ public class SchedulePreferences
             throw new JsonException("Schedule must have seven available-day flags.");
         result.MethodChoices ??= [];
         result.CrossTraining ??= [];
+        result.SeasonalActivities ??= [];
         return result;
     }
 

@@ -4,7 +4,7 @@ public enum Intensity { Easy, Moderate, Hard }
 
 // One Strava activity reduced to training facts: no name, id, route or heart-rate stream. Never persisted.
 public sealed record StravaHistoryActivity(string Sport, DateTime LocalStart, double Meters, int MovingSeconds,
-    double? AvgHr, double? MaxHr, double Elevation, int? WorkoutType);
+    double? AvgHr, double? MaxHr, double Elevation, int? WorkoutType, int? AthleteCount = null);
 
 public sealed record DisciplineHistory(int Sessions, int MinutesPerWeek, double KmPerWeek, double SessionsPerWeek,
     int AverageWeeklyMinutes, int LongestMinutes, double LongestKm, int RegularWeeks, int? PaceSecondsPerKm,
@@ -40,6 +40,14 @@ public sealed record StravaHistory(DateTime Today, int Activities, bool Truncate
 
     public DisciplineHistory For(SportType sport) => sport == SportType.Run ? Run : Ride;
     public DisciplineHistory Other(SportType sport) => sport == SportType.Run ? Ride : Run;
+    /// <summary>Second-highest plausible recorded maximum heart rate (needs at least five readings).</summary>
+    public int? MaxHeartRate { get; init; }
+    /// <summary>The run with the fastest 10 km equivalent (Riegel) in the last 16 weeks, at least 3 km long.</summary>
+    public RunBenchmark? BestRun { get; init; }
+    /// <summary>Seasonal rides seen in the history: indoor in winter, outdoor in summer.</summary>
+    public IReadOnlyList<SeasonalActivity> Seasonal { get; init; } = [];
+    /// <summary>Weekday (Mon=0) of a recurring run-club session: a Strava "workout" run or a group run at a solid effort.</summary>
+    public int? ClubDay { get; init; }
 
     public static DateTime Monday(DateTime d) => d.Date.AddDays(-(((int)d.DayOfWeek + 6) % 7));
     public static int Weekday(DateTime d) => ((int)d.DayOfWeek + 6) % 7;
@@ -76,11 +84,12 @@ public sealed record StravaHistory(DateTime Today, int Activities, bool Truncate
 
     public static Intensity FromEffort(int effort) => effort >= 7 ? Intensity.Hard : effort >= 5 ? Intensity.Moderate : Intensity.Easy;
 
-    // Average heart rate as a share of the highest reliably observed maximum.
-    internal static int EffortFromHr(double ratio) => ratio switch
-    {
-        < .65 => 2, < .72 => 3, < .80 => 4, < .84 => 5, < .87 => 6, < .91 => 7, _ => 8
-    };
+    // Average heart rate as a share of the highest reliably observed maximum, on the 1–10 session-RPE scale
+    // (≈50 % HRmax very light, 70 % light-moderate, 80 % hard-ish, 90 % very hard).
+    internal static int EffortFromHr(double ratio) => Math.Clamp((int)Math.Round((ratio - .48) * 20, MidpointRounding.AwayFromZero), 1, 10);
+
+    // Stop-and-go sports (sprints, jumps, changes of direction) load more than their average heart rate shows.
+    internal static bool Intermittent(CrossSport sport) => sport is CrossSport.Basketball or CrossSport.TeamSport or CrossSport.Racket or CrossSport.Hiit;
 
     public static StravaHistory Build(IReadOnlyList<StravaHistoryActivity> source, DateTime today, bool truncated)
     {
@@ -117,7 +126,8 @@ public sealed record StravaHistory(DateTime Today, int Activities, bool Truncate
             var relative = r.Meters / r.MovingSeconds / median;
             return relative >= 1.08 && r.MovingSeconds < 75 * 60 ? Intensity.Hard : relative >= 1.03 ? Intensity.Moderate : Intensity.Easy;
         }
-        int Effort(StravaHistoryActivity r, CrossSport sport) => Ratio(r) is double ratio ? EffortFromHr(ratio) : DefaultEffort(sport);
+        int Effort(StravaHistoryActivity r, CrossSport sport) => Ratio(r) is double ratio
+            ? Math.Min(10, EffortFromHr(ratio) + (Intermittent(sport) ? 1 : 0)) : DefaultEffort(sport);
 
         DisciplineHistory Discipline(SportType sport)
         {
@@ -189,8 +199,51 @@ public sealed record StravaHistory(DateTime Today, int Activities, bool Truncate
             .OrderBy(e => e.Date).ThenBy(e => e.Sport).ToArray();
 
         int otherRecent = crossRows.Where(r => r.Row.LocalStart.Date > today.AddDays(-28)).Sum(r => Minutes(r.Row));
+        var best = rows.Where(r => r.Kind.Sport == SportType.Run && r.Row.Meters >= 3000 && r.Row.LocalStart.Date > today.AddDays(-112))
+            .Select(r => new RunBenchmark(Math.Round(r.Row.Meters / 1000, 2), r.Row.MovingSeconds, r.Row.LocalStart.Date))
+            .Where(b => b.SecondsPerKm is >= 150 and <= 720)
+            .MinBy(b => b.Equivalent(10));
+        // Strava marks trainer rides as VirtualRide; default seasons cover months not in the window.
+        var seasonal = rows.Where(r => r.Kind.Sport == SportType.Ride)
+            .GroupBy(r => r.Row.Sport == "VirtualRide")
+            .Where(g => g.Count() >= 4)
+            .Select(g => new SeasonalActivity(SportType.Ride, g.Key,
+                g.Select(r => 1 << (r.Row.LocalStart.Month - 1)).Aggregate(g.Key ? SeasonalActivity.Winter : SeasonalActivity.Summer, (a, b) => a | b),
+                Math.Clamp(MedianInt(g.Select(r => Minutes(r.Row))), 20, 180)))
+            .ToArray();
+        if (seasonal.Length == 2)
+        {
+            // Both habits: keep each to its own months so the calendar alternates rather than doubling up.
+            var months = new int[12];
+            foreach (var r in rows.Where(r => r.Kind.Sport == SportType.Ride))
+                months[r.Row.LocalStart.Month - 1] += r.Row.Sport == "VirtualRide" ? 1 : -1;
+            int indoor = SeasonalActivity.Winter, outdoor = SeasonalActivity.Summer;
+            for (int m = 0; m < 12; m++)
+                if (months[m] > 0) { indoor |= 1 << m; outdoor &= ~(1 << m); }
+                else if (months[m] < 0) { outdoor |= 1 << m; indoor &= ~(1 << m); }
+            seasonal = seasonal.Select(s => s with { MonthsMask = s.Indoor ? indoor : outdoor }).ToArray();
+        }
+        // Same weekday in at least 3 of the last 8 weeks (two in a row, one in the last 3 weeks), and most runs that day.
+        var clubDay = rows.Where(r => r.Kind.Sport == SportType.Run && r.Row.WorkoutType != 2 &&
+                r.Row.LocalStart.Date > today.AddDays(-RoutineDays)).Select(r => r.Row)
+            .GroupBy(r => Weekday(r.LocalStart))
+            .Select(g =>
+            {
+                var club = g.Where(r => r.WorkoutType == 3 || r.AthleteCount >= 2 && Level(r, SportType.Run) != Intensity.Easy).ToArray();
+                var weeks = club.Select(r => Monday(r.LocalStart)).Distinct().Order().ToArray();
+                bool consecutive = weeks.Zip(weeks.Skip(1)).Any(p => (p.Second - p.First).Days == 7);
+                bool current = club.Length > 0 && club.Max(r => r.LocalStart.Date) > today.AddDays(-21);
+                return (Day: g.Key, Weeks: weeks.Length, Ok: weeks.Length >= 3 && consecutive && current && club.Length * 2 > g.Count());
+            })
+            .Where(x => x.Ok).OrderByDescending(x => x.Weeks).ThenBy(x => x.Day).Select(x => (int?)x.Day).FirstOrDefault();
         return new StravaHistory(today, rows.Length, truncated, hrMax != null, Discipline(SportType.Run), Discipline(SportType.Ride),
-            (int)Math.Round(otherRecent / 4d), mix, weeksSeries, routines, entries);
+            (int)Math.Round(otherRecent / 4d), mix, weeksSeries, routines, entries)
+        {
+            MaxHeartRate = hrMax is double max ? (int)Math.Round(max) : null,
+            BestRun = best,
+            Seasonal = seasonal,
+            ClubDay = clubDay
+        };
     }
 
     private static double Median(IEnumerable<double> values)

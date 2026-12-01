@@ -2,9 +2,19 @@ using TrainerApp.Models;
 
 namespace TrainerApp.Services;
 
-public record MethodComparison(TrainingMethodology Method, string Tradeoff, string? UnavailableReason = null);
+public record MethodComparison(TrainingMethodology Method, string Tradeoff, string? UnavailableReason = null, MethodTiming? Timing = null);
 public record RaceAdvice(TrainingMethodology? Method, string Reason, string Limitation,
-    IReadOnlyList<MethodComparison> Alternatives, string Source);
+    IReadOnlyList<MethodComparison> Alternatives, string Source)
+{
+    /// <summary>Things the athlete should know or change; never a reason to refuse a calendar.</summary>
+    public IReadOnlyList<string> Warnings { get; init; } = [];
+    public IReadOnlyList<MethodTiming> Timings { get; init; } = [];
+    public RacePhases? Phases { get; init; }
+    public string PhasePlan { get; init; } = "";
+    public TimeSpan? PlanningTime { get; init; }
+    /// <summary>The warning about a long session that cannot reach the rehearsal length (the calendar re-checks it).</summary>
+    public string? LongRunWarning { get; init; }
+}
 
 public static class RaceAdvisor
 {
@@ -15,7 +25,10 @@ public static class RaceAdvisor
         Decide(g, ForAssessment(g, prefs), today.Date, hu, prefs.MethodChoices?.TryGetValue(g.Id, out var method) == true ? method : null);
 
     public static bool CanChoose(Goal g, SchedulePreferences prefs, DateTime today, TrainingMethodology method) =>
-        Assess(g, prefs, today, false).Method.HasValue && Ineligible(g, ForAssessment(g, prefs), today, method, false) == null;
+        Assess(g, prefs, today, false).Method.HasValue && Ineligible(g, ForAssessment(g, prefs), today.Date, method, false) == null;
+
+    public static string? WhyNot(Goal g, SchedulePreferences prefs, DateTime today, TrainingMethodology method, bool hu) =>
+        Ineligible(g, ForAssessment(g, prefs), today.Date, method, hu);
 
     public static SchedulePreferences ResolveBudget(SchedulePreferences p, IEnumerable<Goal> goals) =>
         p.WithEstimate(p.MaxMinutesPerWeek.HasValue || p.CrossTraining is null || p.CrossTraining.Any(s => s is null) ? null : SuggestedBudget(p, goals));
@@ -25,8 +38,13 @@ public static class RaceAdvisor
         p.GetAvailableDayIndices().Where(i => !p.CrossTraining.Any(s => s.Day == i)).ToList();
     internal static int Slots(Goal g, SchedulePreferences p) =>
         Math.Min(g.UsualSessions!.Value, Math.Min(RaceDays(p).Count, p.MaxSessionsPerWeek - p.CrossTraining.Count));
+    /// <summary>Sessions the race sport can grow into during the build (the usual count rises towards the distance's target).</summary>
+    internal static int PotentialSlots(Goal g, SchedulePreferences p) =>
+        Math.Max(0, Math.Min(Math.Max(g.UsualSessions ?? 1, PlanPhases.TargetFrequency(g)), Math.Min(RaceDays(p).Count, p.MaxSessionsPerWeek - p.CrossTraining.Count)));
     internal static int Gap(int a, int b) => Math.Min(Math.Abs(a - b), 7 - Math.Abs(a - b));
     internal static int EventDay(Goal g) => (g.EventDate.Date - RaceCalendar.Monday(g.EventDate)).Days;
+    /// <summary>Fixed sessions as they look in the specific build (one hard session kept, conflicts removed).</summary>
+    internal static SchedulePreferences BuildLevel(SchedulePreferences p) => p.WithCross(CrossSchedule.Typical(p, TrainingPhase.Build));
 
     // A reserved session never shares the long, club or race day; a hard one also needs a buffer day around them.
     internal static bool Fits(CrossTrainingSlot s, SchedulePreferences p, int eventDay) =>
@@ -35,29 +53,32 @@ public static class RaceAdvisor
           p.ClubTrainingDay is int c && p.ClubTrainingType is (WorkoutType.Tempo or WorkoutType.Intervals or WorkoutType.Long) && Gap(s.Day, c) <= 1 ||
           p.CrossTraining.Any(other => other.IsHard && other.Day != s.Day && Gap(other.Day, s.Day) <= 1)));
 
-    // Adds recurring Strava sessions that fit around the race schedule; may move the long day once to make room.
+    // Adds recurring Strava sessions. Prefers placements that fit cleanly (may move the long day once);
+    // otherwise keeps the session anyway when it does not share the long or club day, because the calendar thins it later.
     public static RoutinePlacement PlaceRoutines(SchedulePreferences p, IReadOnlyList<HistoryRoutine> routines, IReadOnlyCollection<Goal> goals)
     {
         var eventDays = goals.Select(EventDay).Distinct().ToArray();
-        bool Valid() => p.CrossTraining.All(s => eventDays.All(e => Fits(s, p, e))) &&
+        bool Clean() => p.CrossTraining.All(s => eventDays.All(e => Fits(s, p, e))) &&
             goals.All(g => g.UsualSessions is not int usual || Slots(g, p) >= Math.Min(usual, 3));
+        bool Loose() => p.CrossTraining.All(s => s.Day != p.PreferredLongRunDay && s.Day != p.ClubTrainingDay) && RaceDays(p).Count >= 2;
         List<HistoryRoutine> added = [], skipped = [];
         int? movedFrom = null;
         foreach (var r in routines.OrderByDescending(r => r.Weeks).ThenBy(r => r.Slot.Effort))
         {
             if (p.CrossTraining.Any(s => s.Day == r.Slot.Day)) { skipped.Add(r); continue; }
             p.CrossTraining.Add(r.Slot);
-            if (Valid()) { added.Add(r); continue; }
+            if (Clean()) { added.Add(r); continue; }
             var original = p.PreferredLongRunDay;
             if (movedFrom == null && p.ClubTrainingType != WorkoutType.Long)
                 foreach (var day in new[] { 6, 5, 0, 1, 2, 3, 4 }.Where(d => d != original && p.AvailableDays[d] &&
                     d != p.ClubTrainingDay && p.CrossTraining.All(s => s.Day != d)))
                 {
                     p.PreferredLongRunDay = day;
-                    if (Valid()) { movedFrom = original; break; }
+                    if (Clean()) { movedFrom = original; break; }
                 }
             if (movedFrom == original && p.PreferredLongRunDay != original) { added.Add(r); continue; }
             p.PreferredLongRunDay = original;
+            if (Loose()) { added.Add(r); continue; }
             p.CrossTraining.Remove(r.Slot);
             skipped.Add(r);
         }
@@ -74,24 +95,45 @@ public static class RaceAdvisor
             (_, >= 70) => (75, 180), _ => (0, 135)
         };
 
-    // The most the calendar can use: fixed sessions plus each race sport's progression cap (usual load +65 %),
-    // never below what the required long rehearsal needs (long session ≤ 60 % of the race-sport minutes)
-    // or what race week needs (the race plus the fixed sessions before it).
+    // The most the calendar can use: fixed sessions plus each race sport's specific-block volume — the larger of
+    // usual load +65 %, what the distance typically needs, and what the long rehearsal needs (≤ 60 % of the week).
     public static int? SuggestedBudget(SchedulePreferences p, IEnumerable<Goal> goals)
     {
         var timed = goals.Where(g => g.WeeklyMinutes.HasValue).ToList();
         if (timed.Count == 0) return null;
-        var growth = timed.GroupBy(g => g.SportType)
-            .Sum(s => s.Max(g => Math.Max(g.WeeklyMinutes!.Value * 1.65, LongRange(g).MinimumRehearsal / .6)));
-        var total = Math.Max(p.CrossTraining.Sum(s => s.Minutes) + growth, timed.Max(RaceWeekMinutes));
+        var growth = timed.GroupBy(g => g.SportType).Sum(s => s.Max(g =>
+            Math.Max(Math.Max(g.WeeklyMinutes!.Value * 1.65, PlanPhases.DistanceMinutes(g)), LongRange(g).MinimumRehearsal / .6)));
+        var total = Math.Max(p.CrossTraining.Sum(s => s.Minutes) + growth, timed.Max(g => g.TargetTime?.TotalMinutes ?? 0));
         return Math.Clamp((int)Math.Ceiling(total / 15) * 15, 15, 3600);
-        double RaceWeekMinutes(Goal g) => (g.TargetTime?.TotalMinutes ?? 0) + p.CrossTraining.Where(s => s.Day <= EventDay(g)).Sum(s => s.Minutes);
     }
 
     internal static bool QualityDay(int i, SchedulePreferences p) =>
         Gap(i, p.PreferredLongRunDay) > 1 && !p.CrossTraining.Any(s => s.IsHard && Gap(i, s.Day) <= 1) &&
         !(p.ClubTrainingDay.HasValue && p.ClubTrainingType is (WorkoutType.Intervals or WorkoutType.Tempo) && i != p.ClubTrainingDay) &&
         (p.ClubTrainingDay != i || p.ClubTrainingType is WorkoutType.Intervals or WorkoutType.Tempo);
+
+    /// <summary>
+    /// The finish time the paces are planned for: the satisfied time, unless recent Strava runs show it is far out of
+    /// reach for now (then the realistic edge), or a Strava estimate when no time was given.
+    /// </summary>
+    public static TimeSpan? PlanningTime(Goal g, SchedulePreferences p, DateTime today)
+    {
+        if (g.SportType != SportType.Run) return g.TargetTime;
+        var achievable = Achievable(g, p, today);
+        if (g.TargetTime is not TimeSpan target) return achievable?.Current;
+        return achievable is { } a && target < a.Best * .95 ? Round(a.Best * .95) : target;
+    }
+
+    static TimeSpan Round(TimeSpan t) => TimeSpan.FromMinutes(Math.Round(t.TotalMinutes));
+
+    /// <summary>Today's equivalent from the best recent run and the realistic improvement until race day (≈0.3 %/week, ≤8 %).</summary>
+    static (TimeSpan Current, TimeSpan Best)? Achievable(Goal g, SchedulePreferences p, DateTime today)
+    {
+        if (g.SportType != SportType.Run || p.RunReference is not RunBenchmark best || (today - best.Date).Days > 180) return null;
+        var current = TimeSpan.FromSeconds(Math.Round(best.Equivalent(g.TargetDistanceKm)));
+        double weeks = Math.Max(0, (g.EventDate.Date - today).Days / 7.0);
+        return (current, current * (1 - Math.Min(.08, .003 * weeks)));
+    }
 
     private static string? Ineligible(Goal g, SchedulePreferences p, DateTime today, TrainingMethodology method, bool hu)
     {
@@ -104,21 +146,36 @@ public static class RaceAdvisor
             TrainingMethodology.BlockPeriodization => (4, 180), _ => (0, 0)
         };
         if (sessions == 0) return T("Unknown training method.", "Ismeretlen edzésmódszer.");
-        var baseWeeks = TrainingMethodologyInfo.RequiredRegularWeeks(method);
+        if (g.UsualSessions is null || g.WeeklyMinutes is null || g.LongestMinutes is null || g.BaseWeeks is null || p.WeeklyLimit is null)
+            return T("Enter your training history first.", "Előbb add meg az edzésmúltadat.");
+        var build = BuildLevel(p);
+        var timing = PlanPhases.Timing(g, method, today);
         List<string> missing = [];
-        if (g.BaseWeeks < baseWeeks) missing.Add(T($"Regular training: {g.BaseWeeks} of {baseWeeks} weeks. If you have trained longer than the Strava window, correct your history.", $"Rendszeres edzés: {g.BaseWeeks} hét a szükséges {baseWeeks} helyett. Ha régebb óta edzel, pontosítsd az edzésmúltat."));
-        if (Slots(g, p) < sessions) missing.Add(T($"Usable sessions at the start: {Slots(g,p)}; needs {sessions}.", $"Beilleszthető sportági alkalom induláskor: {Slots(g,p)}; szükséges: {sessions}."));
-        if (g.WeeklyMinutes < minutes) missing.Add(T($"Recent sport volume: {g.WeeklyMinutes} min/week; needs {minutes}.", $"Szokásos sportági idő: {g.WeeklyMinutes} perc/hét; szükséges: {minutes}."));
-        if (RaceMinutes(p) < minutes) missing.Add(T($"Remaining time: {RaceMinutes(p)} min/week; needs {minutes}.", $"Megmaradó idő: {RaceMinutes(p)} perc/hét; szükséges: {minutes}."));
+        if (timing.Status == TimingStatus.Unavailable)
+        {
+            missing.Add(T($"Needs about {timing.NeededWeeks} weeks ({timing.BuildUpWeeks} weeks of build-up + {timing.SpecificWeeks} weeks of specific training); {timing.WeeksLeft} weeks remain.",
+                $"Kb. {timing.NeededWeeks} hét kell hozzá ({timing.BuildUpWeeks} hét felépítés + {timing.SpecificWeeks} hét célzott felkészülés), a versenyig {timing.WeeksLeft} hét van."));
+            int regular = TrainingMethodologyInfo.RequiredRegularWeeks(method);
+            if (g.BaseWeeks < regular)
+                missing.Add(T($"So far you have {g.BaseWeeks} weeks of regular training instead of the {regular} this method builds on.",
+                    $"Eddig {g.BaseWeeks} hét rendszeres edzésed van a módszerhez szükséges {regular} helyett."));
+        }
+        int slots = PotentialSlots(g, build);
+        if (slots < sessions)
+            missing.Add(T($"At most {slots} sessions per week fit next to your fixed sessions; needs {sessions}.",
+                $"A fix edzéseid mellett hetente legfeljebb {slots} alkalom fér el; ehhez {sessions} kell."));
+        int projected = (int)Math.Round(g.WeeklyMinutes.Value * (1 + Math.Min(.25, .03 * timing.WeeksLeft)));
+        if (projected < minutes)
+            missing.Add(T($"From your usual {g.WeeklyMinutes} min/week about {projected} min can be built up; needs {minutes}.",
+                $"A szokásos heti {g.WeeklyMinutes} percedből a felkészülés alatt kb. {projected} perc építhető fel; ehhez {minutes} kell."));
+        else if (RaceMinutes(build) < minutes)
+            missing.Add(T($"Your weekly limit leaves {RaceMinutes(build)} min next to the fixed sessions; needs {minutes}.",
+                $"A heti keretből a fix edzések mellett {RaceMinutes(build)} perc marad; ehhez {minutes} kell."));
         if (method == TrainingMethodology.BlockPeriodization && (g.EventDate.Date - today.Date).Days < 56)
             missing.Add(T("The race is less than eight weeks away.", "A versenyig nincs meg a szükséges nyolc hét."));
-        if (method != TrainingMethodology.HighVolume)
-        {
-            if (p.CrossTraining.Count(s => s.IsHard) >= 2)
-                missing.Add(T("Two hard cross-training sessions already occupy the week's hard days.", "Már legalább két intenzív keresztedzés terheli a hetet."));
-            else if (!RaceCalendar.SelectDays(RaceDays(p), Slots(g, p), p).Any(i => QualityDay(i, p)))
-                missing.Add(T("No separate quality day fits around the long, club and hard sessions.", "A hosszú, a klub- és az intenzív edzések mellett nem marad külön minőségi nap."));
-        }
+        if (method != TrainingMethodology.HighVolume && slots >= sessions &&
+            !RaceCalendar.SelectDays(RaceDays(build), slots, build).Any(i => QualityDay(i, build)))
+            missing.Add(T("No separate quality day fits around the long, club and hard sessions.", "A hosszú, a klub- és az intenzív edzések mellett nem marad külön minőségi nap."));
         return missing.Count == 0 ? null : string.Join(" ", missing);
     }
 
@@ -153,41 +210,69 @@ public static class RaceAdvisor
             s.Effort is < 1 or > 10 || !Enum.IsDefined(s.Sport)) || p.CrossTraining.Select(s => s.Day).Distinct().Count() != p.CrossTraining.Count)
             return Stop(T("Check cross-training days, minutes and effort (1–10); use at most one slot per day.",
                 "Ellenőrizd a kiegészítő edzés napját, perceit és erőkifejtését (1–10); naponta egy alkalom adható meg."));
-        var eventDay = EventDay(g);
-        if (p.CrossTraining.Any(s => !Fits(s, p, eventDay)))
-            return Stop(T("Move the conflicting cross-training slot, long/club day or event. Hard sessions need an intervening day before or after a long, hard or race day.",
-                "Helyezd át az ütköző kiegészítő edzést, hosszú/klubnapot vagy versenyt. Intenzív edzés és hosszú, intenzív vagy versenynap között legyen egy köztes nap."));
-        var slots = Slots(g, p);
-        var budget = RaceMinutes(p);
-        if (slots < 1 || budget < Math.Max(15, slots * 5) || (p.ClubTrainingDay.HasValue && p.ClubTrainingDay != p.PreferredLongRunDay && slots < 2))
-            return Stop(T("Not enough weekly sessions or minutes remain for the long and reserved sessions. Change the schedule.",
-                "Nem marad elég heti alkalom vagy perc a hosszú és a rögzített edzésekre. Módosítsd a beosztást."));
-        var eventWeekSlots = p.CrossTraining.Where(s => s.Day <= eventDay && RaceCalendar.Monday(g.EventDate).AddDays(s.Day) >= today).ToArray();
-        if (g.TargetTime?.TotalMinutes + eventWeekSlots.Sum(s => s.Minutes) > p.WeeklyLimit || eventWeekSlots.Length >= p.MaxSessionsPerWeek)
-        {
-            var need = (int)Math.Ceiling((g.TargetTime?.TotalMinutes ?? 0) + eventWeekSlots.Sum(s => s.Minutes));
-            return Stop(T($"Race week needs {need} min (the race plus {eventWeekSlots.Sum(s => s.Minutes)} min of fixed sessions) and {eventWeekSlots.Length + 1} sessions. Raise the weekly limits or remove a fixed session.",
-                $"A versenyhétre {need} perc kell (a verseny és {eventWeekSlots.Sum(s => s.Minutes)} perc fix alkalom), valamint {eventWeekSlots.Length + 1} alkalom. Emeld a heti keretet, vagy vegyél ki egy fix alkalmat."));
-        }
-        var (minimum, _) = LongRange(g);
-        var far = g.LongestKm is { } longestKm ? longestKm < g.TargetDistanceKm / 2 : g.LongestMinutes < (run ? 75 : 90);
-        int loadingWeeks = Math.Max(0, (days - RaceCalendar.TaperDays(g)) / 7);
-        // Even an uninterrupted build cannot outgrow the long-session progression or the shared budget.
-        var reachable = Math.Min(g.LongestMinutes.Value * (1 + .08 * (2 * (loadingWeeks / 4) + Math.Min(loadingWeeks % 4, 2))),
-            Math.Min(budget - (slots - 1) * 10, budget * .60));
-        if (minimum > 0 && (slots < 2 || reachable < minimum || far && days < (run && g.TargetDistanceKm >= 40 ? 70 : 42)))
-            return Stop(T($"With {slots} usable sessions, {budget} min/week, a {g.LongestMinutes}-min recent long session and {days} days, there is not room to prepare for {g.TargetDistanceKm:g} km. Allow more time, choose a shorter event or revise the schedule; do not cram.",
-                $"{slots} beilleszthető alkalommal, heti {budget} perccel, {g.LongestMinutes} perces közelmúltbeli hosszú edzéssel és {days} nappal nem fér bele a {g.TargetDistanceKm:g} km-es felkészülés. Adj több időt, válassz rövidebb távot vagy módosítsd a beosztást; ne zsúfold össze az edzéseket."));
-        if (g.TargetTime is TimeSpan time && g.RecentResultMinutes is int prior && time.TotalMinutes < prior * (days < 42 ? .95 : .8))
-            return Stop(T("Compared with your recent result at this distance, revise the time target or allow more preparation.",
-                "Az azonos távú friss eredményedhez képest módosítsd az időcélt, vagy hagyj több felkészülési időt."));
+        if (choice is { } chosen && !Enum.IsDefined(chosen))
+            return Stop(T("Unknown training method.", "Ismeretlen edzésmódszer."));
+        var build = BuildLevel(p);
+        var slots = PotentialSlots(g, build);
+        var budget = RaceMinutes(build);
+        if (slots < 1 || budget < 15)
+            return Stop(T("No day or time is left for the race sport next to the fixed sessions. Free at least one day or raise the weekly limit.",
+                "A fix edzések mellett nem marad nap vagy idő a versenysportra. Szabadíts fel legalább egy napot, vagy emeld a heti keretet."));
 
-        var recommended = !g.TargetTime.HasValue ? TrainingMethodology.EasyFoundation :
+        var warnings = new List<string>();
+        var sport = run ? T("runs", "futás") : T("rides", "tekerés");
+        int wanted = PlanPhases.TargetFrequency(g);
+        if (slots < Math.Min(wanted, 3))
+            warnings.Add(T($"Only {slots} {sport} per week fit next to your fixed sessions; {wanted} would be ideal for {g.TargetDistanceKm:g} km. Free a day if you can.",
+                $"A fix edzéseid mellett hetente csak {slots} {sport} fér el; {g.TargetDistanceKm:g} km-hez {wanted} lenne ideális. Ha tudsz, szabadíts fel egy napot."));
+        if (p.MaxMinutesPerWeek.HasValue && budget < PlanPhases.DistanceMinutes(g) * .75)
+            warnings.Add(T($"Your weekly limit leaves {budget} min for {sport}; this distance typically needs about {PlanPhases.DistanceMinutes(g)} min in the specific block. Raise the limit or leave it empty so the planner adapts it to your fitness.",
+                $"A heti keretből {budget} perc marad a versenysportra; ehhez a távhoz a célzott szakaszban kb. {PlanPhases.DistanceMinutes(g)} perc a jellemző. Emeld a keretet, vagy hagyd üresen, és a tervező az edzettségedhez igazítja."));
+        var (minimum, ceiling) = LongRange(g);
+        string? longRunWarning = null;
+        if (minimum > 0)
+        {
+            int toTaper = Math.Max(0, (days - RaceCalendar.TaperDays(g)) / 7);
+            var reachable = Math.Min(g.LongestMinutes.Value * Math.Pow(1.06, toTaper * .75), Math.Min(budget * .6, ceiling));
+            if (reachable < minimum)
+                warnings.Add(longRunWarning = T($"There is not enough time to build the long session safely to {minimum} min (about {reachable:0} min fits). The calendar builds as far as is safe; a later race or a shorter distance would suit you better.",
+                    $"A hosszú edzést nem lehet biztonságosan {minimum} percig felépíteni (kb. {reachable:0} perc fér bele). A naptár a biztonságos maximumig épít; egy későbbi verseny vagy rövidebb táv jobban illene hozzád."));
+        }
+        var achievable = Achievable(g, p, today);
+        var planning = PlanningTime(g, p, today);
+        if (g.TargetTime is TimeSpan target && achievable is { } a && p.RunReference is { } best)
+        {
+            var from = T($"Your best recent run ({best.Km:0.#} km in {TrainingTargets.Time(TimeSpan.FromSeconds(best.Seconds))}) suggests about {TrainingTargets.Time(a.Current)} today",
+                $"A legjobb friss futásod ({best.Km:0.#} km, {TrainingTargets.Time(TimeSpan.FromSeconds(best.Seconds))}) alapján ma kb. {TrainingTargets.Time(a.Current)} a reális idő");
+            if (planning != target)
+                warnings.Add(from + T($"; with good training {TrainingTargets.Time(a.Best)} is within reach by race day. {TrainingTargets.Time(target)} is out of reach for now, so paces are planned for {TrainingTargets.Time(planning!.Value)} — they can be sharpened if training goes well.",
+                    $", jó felkészüléssel a versenyig {TrainingTargets.Time(a.Best)} érhető el. A {TrainingTargets.Time(target)} egyelőre túl gyors, ezért a tempókat {TrainingTargets.Time(planning!.Value)} időre tervezem – ha jól mennek az edzések, később gyorsíthatunk."));
+            else if (target < a.Best)
+                warnings.Add(from + T($". {TrainingTargets.Time(target)} is ambitious: paces are planned for it, so listen to your body and adjust after a few weeks.",
+                    $". A {TrainingTargets.Time(target)} ambiciózus: a tempókat erre tervezem, figyeld a tested, és pár hét után igazítunk rajta."));
+        }
+        if (g.TargetTime is TimeSpan time && g.RecentResultMinutes is int prior && time.TotalMinutes < prior * (days < 42 ? .95 : .8))
+            warnings.Add(T("Compared with your recent result at this distance, the time target is very ambitious.",
+                "Az azonos távú friss eredményedhez képest nagyon ambiciózus az időcél."));
+        if (!g.TargetTime.HasValue && run)
+            warnings.Add(T("Add the finish time you would be satisfied with so the paces can be planned for it.",
+                "Add meg, milyen idővel lennél elégedett, hogy a tempókat ahhoz tervezhessem."));
+
+        // Without a finish time or a Strava estimate there is no pace to train for: easy, repeatable volume first.
+        var recommended = planning is null ? TrainingMethodology.EasyFoundation :
             g.BaseWeeks >= 40 && slots >= 4 && minimum == 0 && Ineligible(g, p, today, TrainingMethodology.Polarized, hu) == null ? TrainingMethodology.Polarized :
             Ineligible(g, p, today, TrainingMethodology.Pyramidal, hu) == null ? TrainingMethodology.Pyramidal : TrainingMethodology.EasyFoundation;
         var selected = choice ?? recommended;
         if (choice.HasValue && Ineligible(g, p, today, selected, hu) is { } whyNot)
-            throw new PlanInputException($"{g.Name}: {whyNot}");
+        {
+            warnings.Add(T($"{TrainingMethodologyInfo.GetDisplayName(selected)} no longer fits ({whyNot}), so the calendar uses {TrainingMethodologyInfo.GetDisplayName(recommended)}.",
+                $"A választott {TrainingMethodologyInfo.GetDisplayName(selected, true).ToLowerInvariant()} most nem illik ({whyNot}), ezért a naptár a(z) {TrainingMethodologyInfo.GetDisplayName(recommended, true).ToLowerInvariant()} szerint készül."));
+            selected = recommended;
+        }
+        var timings = Enum.GetValues<TrainingMethodology>().ToDictionary(m => m, m => PlanPhases.Timing(g, m, today));
+        if (timings[selected].Status == TimingStatus.Tight)
+            warnings.Add(T($"{TrainingMethodologyInfo.GetDisplayName(selected)} ideally needs {timings[selected].NeededWeeks} weeks; {timings[selected].WeeksLeft} remain, so the base phase is shorter.",
+                $"Ehhez a módszerhez ideálisan {timings[selected].NeededWeeks} hét kell, {timings[selected].WeeksLeft} hét van: az alapozás rövidebb lesz."));
         string Tradeoff(TrainingMethodology m) => m switch
         {
             TrainingMethodology.EasyFoundation => run
@@ -200,25 +285,27 @@ public static class RaceAdvisor
             _ => T("Emphasize longer easy support sessions, not extra intensity; limited by both history and the remaining weekly minutes.", "Hosszabb könnyű kiegészítő sportági edzéseket helyez előtérbe, nem több intenzitást; az előzmények és a maradék heti keret szab határt.")
         };
         var alternatives = Enum.GetValues<TrainingMethodology>().Where(m => m != selected).Select(m =>
-            new MethodComparison(m, Tradeoff(m), Ineligible(g, p, today, m, hu))).ToArray();
-        var facts = T($"{g.WeeklyMinutes} usual sport min/week, {slots} usable sessions, {g.LongestMinutes} min longest and {days} days to race day. ",
-            $"A szokásos sportági heted {g.WeeklyMinutes} perc, {slots} alkalommal számolhatunk, a leghosszabb edzésed {g.LongestMinutes} perc, a rajtig {days} nap van. ");
+            new MethodComparison(m, Tradeoff(m), Ineligible(g, p, today, m, hu), timings[m])).ToArray();
+        var facts = T($"{g.WeeklyMinutes} usual sport min/week, up to {slots} sessions per week, {g.LongestMinutes} min longest and {days / 7} weeks to race day. ",
+            $"A szokásos sportági heted {g.WeeklyMinutes} perc, hetente legfeljebb {slots} alkalommal számolhatunk, a leghosszabb edzésed {g.LongestMinutes} perc, a rajtig {days / 7} hét van. ");
         if (selected != recommended) facts += T($"Your choice instead of {TrainingMethodologyInfo.GetDisplayName(recommended)}: ",
-            $"Az ajánlott {TrainingMethodologyInfo.GetDisplayName(recommended, true)} helyett ezt választottad: ");
+            $"Az ajánlott {TrainingMethodologyInfo.GetDisplayName(recommended, true).ToLowerInvariant()} helyett ezt választottad: ");
         else facts += recommended switch
         {
-            TrainingMethodology.EasyFoundation => !g.TargetTime.HasValue
+            TrainingMethodology.EasyFoundation => planning is null
                 ? T("For a finish goal, prioritize repeatable easy sessions. ", "A teljesítési célhoz legyen első a rendszeresen ismételhető könnyű edzés. ")
                 : T("Your current base or schedule leaves little room for a separate quality day. ", "A jelenlegi alapod vagy időbeosztásod kevés teret ad egy külön minőségi napnak. "),
             TrainingMethodology.Polarized => T("Your established base and available days can support a distinct hard stimulus for this shorter event. ", "A tartós alapod és az elérhető napjaid mellett ezen a rövidebb távon elfér egy elkülönített erős inger. "),
             _ => T("For your time goal, practise sustained effort without displacing the long session. ", "Az időcélhoz a hosszú edzés megőrzése mellett gyakorold a tartós erőkifejtést. ")
         };
-        var limit = g.TargetTime.HasValue && !g.RecentResultMinutes.HasValue
-            ? T("No recent result at this distance: target time is an aspiration, not a predicted finish or training pace.", "Friss, azonos távú eredmény nélkül az időcél kívánság, nem célidő-előrejelzés vagy edzéstempó.")
-            : T("Effort-based starting guidelines, not a performance or injury-prevention guarantee.", "Ezek erőkifejtésen alapuló kiindulási javaslatok, nem eredmény- vagy sérülésmentességi garanciák.");
-        if (minimum > 0 && far) limit += T(" Reassess your long-session tolerance after the base phase.", " Az alapozás végén értékeld újra, hogyan viseled a hosszú edzést.");
+        var limit = T("Effort-based starting guidelines, not a performance or injury-prevention guarantee.", "Ezek kiindulási javaslatok, nem eredmény- vagy sérülésmentességi garanciák.");
         var why = facts + Tradeoff(selected);
         if (g.ElevationGainMeters > 0) why += T($" Practise pacing on terrain resembling the event's {g.ElevationGainMeters:g} m of climbing.", $" A verseny {g.ElevationGainMeters:g} méteres szintemelkedéséhez hasonló terepen is gyakorold az erőbeosztást.");
-        return new(selected, why, limit, alternatives, source);
+        var phases = PlanPhases.For(g, selected, today);
+        return new(selected, why, limit, alternatives, source)
+        {
+            Warnings = warnings, Timings = timings.Values.ToArray(), Phases = phases,
+            PhasePlan = PlanPhases.Describe(phases, today, hu), PlanningTime = planning, LongRunWarning = longRunWarning
+        };
     }
 }

@@ -32,7 +32,7 @@
             <label>@T("Day each week","Heti nap") <select class="form-select" @bind="day">@for(int i=0;i<7;i++){<option value="@i">@Day(i)</option>}</select></label>
         }
         <label>@T("Duration (min)", "Időtartam (perc)") <input class="form-control" type="number" @bind="minutes" min="5" max="480" /></label>
-        <label>@T("Felt effort (1–10)", "Érzett erőfeszítés (1–10)") <input class="form-control" type="number" @bind="effort" min="1" max="10" /><small>@T("1: very light · 5: moderate · 7+: hard","1: nagyon könnyű · 5: közepes · 7-től: nehéz")</small></label>
+        <label>@T("How hard was it? (1–10)", "Mennyire volt megterhelő? (1–10)") <input class="form-control" type="number" @bind="effort" min="1" max="10" /><small>@T("3: chatty easy · 5: moderate · 7: hard, like a race · 9: all-out game","3: beszélgetős könnyű · 5: közepes · 7: kemény, mint egy verseny · 9: teljes erőbedobású meccs")</small></label>
         <div><button class="diary-button secondary" @onclick="Add">@(past ? T("Add diary entry","Naplóbejegyzés hozzáadása") : T("Reserve each week","Heti alkalom rögzítése"))</button></div>
     </fieldset></details>
     @if (Entries.Count>0)
@@ -80,7 +80,7 @@
     string? PatternReason=>busy?T("Checking the entries.","Az ellenőrzés folyamatban van."):Entries.Count<2?T("Add at least two past sessions.","Ehhez legalább két múltbeli alkalom kell."):null;
     string Day(int i)=> (L.CurrentLanguage=="hu"?new[]{"Hétfő","Kedd","Szerda","Csütörtök","Péntek","Szombat","Vasárnap"}:SchedulePreferences.DayNames)[i];
     string Sport(CrossSport s)=>CrossTrainingPatterns.Name(s,L.CurrentLanguage=="hu");
-    string Facts(int m,int e)=>$"{m} {T("min","perc")} · {e}/10";
+    string Facts(int m,int e)=>$"{m} {T("min","perc")} · {CrossTrainingPatterns.EffortLabel(e,L.CurrentLanguage=="hu")} ({CrossTrainingPatterns.RunEquivalent(m,e,L.CurrentLanguage=="hu")})";
     static string Iso(DateTime d)=>d.ToString("yyyy-MM-dd");
     async Task Add()
     {

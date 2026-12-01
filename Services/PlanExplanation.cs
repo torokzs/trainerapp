@@ -8,12 +8,18 @@ public enum CoachNoteStatus { Legacy, NotRequested, Unconfigured, Unavailable, E
 
 public sealed record PlanExplanation(string? LocalRationale, CoachNoteStatus Status, string? CoachNote, string? LegacyText, bool OpeningBlock = false, DateOnly? AsOf = null)
 {
+    /// <summary>Dated phases from today to race day (base, build, peak, taper).</summary>
+    public string? PhasePlan { get; init; }
+    /// <summary>What the athlete should know or change, e.g. when fixed sessions thin out.</summary>
+    public IReadOnlyList<string> Warnings { get; init; } = [];
+
     // Older versions concatenated local and optional AI text. Its provenance cannot be reconstructed.
     private const string Prefix = "trainerapp:plan-explanation:v1\n";
 
-    internal static string Store(string rationale, CoachNoteStatus status, string? note, bool openingBlock = false) =>
+    internal static string Store(string rationale, CoachNoteStatus status, string? note, bool openingBlock = false,
+        string? phasePlan = null, IReadOnlyList<string>? warnings = null) =>
         Prefix + JsonSerializer.Serialize(new Stored(rationale, status, note, openingBlock,
-            status == CoachNoteStatus.Available ? DateOnly.FromDateTime(DateTime.Today) : null));
+            status == CoachNoteStatus.Available ? DateOnly.FromDateTime(DateTime.Today) : null, phasePlan, warnings?.ToArray()));
 
     public static PlanExplanation Read(string? aiDescription)
     {
@@ -25,11 +31,13 @@ public sealed record PlanExplanation(string? LocalRationale, CoachNoteStatus Sta
             if (data is not null && !string.IsNullOrWhiteSpace(data.LocalRationale) &&
                 Enum.IsDefined(data.Status) && data.Status != CoachNoteStatus.Legacy &&
                 (data.Status == CoachNoteStatus.Available) == !string.IsNullOrWhiteSpace(data.CoachNote))
-                return new(data.LocalRationale, data.Status, data.CoachNote, null, data.OpeningBlock, data.AsOf);
+                return new(data.LocalRationale, data.Status, data.CoachNote, null, data.OpeningBlock, data.AsOf)
+                    { PhasePlan = data.PhasePlan, Warnings = data.Warnings ?? [] };
         }
         catch (JsonException) { }
         return new(null, CoachNoteStatus.Error, null, null);
     }
 
-    private sealed record Stored(string LocalRationale, CoachNoteStatus Status, string? CoachNote, bool OpeningBlock = false, DateOnly? AsOf = null);
+    private sealed record Stored(string LocalRationale, CoachNoteStatus Status, string? CoachNote, bool OpeningBlock = false, DateOnly? AsOf = null,
+        string? PhasePlan = null, string[]? Warnings = null);
 }

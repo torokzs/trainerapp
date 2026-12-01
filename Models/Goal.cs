@@ -15,7 +15,10 @@ public class Goal
     public string Name { get; set; } = string.Empty;
     public SportType SportType { get; set; }
     public double TargetDistanceKm { get; set; }
+    /// <summary>The finish time the athlete would be satisfied with; training paces are planned for it.</summary>
     public TimeSpan? TargetTime { get; set; }
+    /// <summary>Optional faster time the athlete would be delighted with.</summary>
+    public TimeSpan? StretchTime { get; set; }
     public double? ElevationGainMeters { get; set; }
     public DateTime EventDate { get; set; }
     public bool IsActive { get; set; } = true;

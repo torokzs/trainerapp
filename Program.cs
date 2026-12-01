@@ -77,6 +77,7 @@ using (var scope = app.Services.CreateScope())
         ("Goals", "BaseWeeks", "INTEGER NULL"),
         ("Goals", "LongestKm", "REAL NULL"),
         ("Goals", "RecentResultMinutes", "INTEGER NULL"),
+        ("Goals", "StretchTime", "TEXT NULL"),
         ("TrainingPlans", "ManualBaseline", "INTEGER NOT NULL DEFAULT 0"),
         ("TrainingPlans", "NeedsRebuild", "INTEGER NOT NULL DEFAULT 0"),
     })

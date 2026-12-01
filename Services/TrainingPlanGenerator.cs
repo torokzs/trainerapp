@@ -30,12 +30,12 @@ public class TrainingPlanGenerator(IDbContextFactory<AppDbContext> factory, Astr
                 "A verseny dátuma megváltozott. Új értékelés előtt tervezd újra a naptárt."));
         var prefs = SchedulePreferences.FromJson(plan.Goal.SchedulePreferencesJson);
         var (status, note) = await coach.ExplainAsync(plan.Goal, plans.Select(p => p.Goal).ToList(), prefs, plan.Methodology, today, hu,
-            plan.Workouts, plans.SelectMany(p => p.Workouts), history, previous.OpeningBlock ? plan.EndDate : null, plan.StartDate, ct);
+            plan.Workouts, plans.SelectMany(p => p.Workouts), history, previous.PhasePlan, previous.Warnings, plan.StartDate, ct);
         if (status != CoachNoteStatus.Available)
             throw new PlanInputException(T("No new AI explanation was available. Your calendar and previous note are unchanged.",
                 "Nem érkezett új AI-magyarázat. A naptárad és a korábbi magyarázatod nem változott."));
         var updated = PlanExplanation.Store(previous.LocalRationale ?? previous.LegacyText ?? TrainingMethodologyInfo.GetDisplayName(plan.Methodology, hu),
-            status, note, previous.OpeningBlock);
+            status, note, previous.OpeningBlock, previous.PhasePlan, previous.Warnings);
         var saved = await owned.Where(p => p.Id == planId && !p.NeedsRebuild && p.AiDescription == plan.AiDescription && p.EndDate == plan.EndDate)
             .ExecuteUpdateAsync(set => set.SetProperty(p => p.AiDescription, updated), ct);
         if (saved != 1) throw new PlanInputException(T("The plan changed. Reload before refreshing the explanation.",
@@ -44,7 +44,7 @@ public class TrainingPlanGenerator(IDbContextFactory<AppDbContext> factory, Astr
     }
 
     public async Task GenerateAsync(int userId, IReadOnlyCollection<int> ids, SchedulePreferences prefs, string language,
-        bool requestCoach, bool replaceLegacy, StravaHistory? history = null, bool openingBlock = false)
+        bool requestCoach, bool replaceLegacy, StravaHistory? history = null)
     {
         var hu = language == "hu";
         string T(string en, string magyar) => hu ? magyar : en;
@@ -61,8 +61,6 @@ public class TrainingPlanGenerator(IDbContextFactory<AppDbContext> factory, Astr
         var completed = all.Where(g => g.TrainingPlan is { ManualBaseline: true })
             .SelectMany(g => g.TrainingPlan!.Workouts).Where(w => w.IsCompleted).ToList();
         var draft = RaceCalendar.Preview(selected, prefs, today, hu, completed);
-        if (openingBlock != draft.BlockEnd.HasValue)
-            throw new PlanInputException(draft.Limitation ?? T("Review the updated full calendar before saving.", "Mentés előtt nézd át a frissített teljes naptárt."));
         var schedule = draft.Workouts;
         prefs.CrossTrainingFrom = prefs.CrossTraining.Count > 0 ? today : null;
         var retained = completed.Where(w => w.ScheduledDate >= today && ids.Contains(w.TrainingPlan.GoalId))
@@ -95,13 +93,14 @@ public class TrainingPlanGenerator(IDbContextFactory<AppDbContext> factory, Astr
             plan.Methodology = advice.Method!.Value;
             plan.Name = g.Name;
             if (!keepStart) plan.StartDate = today;
-            plan.EndDate = draft.BlockEnd ?? g.EventDate.Date;
+            plan.EndDate = g.EventDate.Date;
             plan.WeeklyVolumes = null;
             var (status, note) = requestCoach
                 ? await coach.ExplainAsync(g, selected, prefs, advice.Method.Value, today, hu,
-                    schedule[g.Id].Concat(retained[g.Id]), jointCalendar, history, draft.BlockEnd)
+                    schedule[g.Id].Concat(retained[g.Id]), jointCalendar, history, advice.PhasePlan, draft.Warnings)
                 : (CoachNoteStatus.NotRequested, null);
-            plan.AiDescription = PlanExplanation.Store(advice.Reason + "\n" + (draft.Limitation ?? advice.Limitation), status, note, openingBlock);
+            plan.AiDescription = PlanExplanation.Store(advice.Reason + "\n" + advice.Limitation, status, note,
+                phasePlan: advice.PhasePlan, warnings: draft.Warnings);
             g.SchedulePreferencesJson = prefs.ToJson();
             plan.Workouts.AddRange(schedule[g.Id]);
         }

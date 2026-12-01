@@ -86,8 +86,31 @@
                             @foreach (var r in h.Routines)
                             {
                                 <li><span class="routine-day">@Day(r.Slot.Day)</span>
-                                    <span><b>@CrossTrainingPatterns.Name(r.Slot.Sport, Hu)</b> · @r.Slot.Minutes @T("min", "perc") · <span class="effort @r.Intensity.ToString().ToLowerInvariant()">@Level(r.Intensity) @r.Slot.Effort/10</span>
-                                        <small>@T($"seen in {r.Weeks} of the last 8 weeks", $"az utolsó 8 hétből {r.Weeks} héten")</small></span></li>
+                                    <span><b>@CrossTrainingPatterns.Name(r.Slot.Sport, Hu)</b> · @r.Slot.Minutes @T("min", "perc") ·                                     <span class="effort @r.Intensity.ToString().ToLowerInvariant()">@CrossTrainingPatterns.EffortLabel(r.Slot.Effort, Hu)</span>
+                                                                            <small>@CrossTrainingPatterns.RunEquivalent(r.Slot.Minutes, r.Slot.Effort, Hu) · @T($"seen in {r.Weeks} of the last 8 weeks", $"az utolsó 8 hétből {r.Weeks} héten")</small></span></li>
+                            }
+                        </ul>
+                    </div>
+                }
+                @if (h.BestRun is not null || h.MaxHeartRate is not null || h.Seasonal.Count > 0)
+                {
+                    <div class="routine-list">
+                        <h4>@T("Used for paces, heart rate and variety", "Tempókhoz, pulzushoz és változatossághoz használjuk")</h4>
+                        <ul>
+                            @if (h.BestRun is { } best)
+                            {
+                                <li><span class="routine-day">@T("Pace", "Tempó")</span><span><b>@best.Km.ToString("0.#", Culture) km · @TrainingTargets.Time(TimeSpan.FromSeconds(best.Seconds))</b> · @TrainingTargets.Pace(best.SecondsPerKm) /km
+                                    <small>@T($"strongest recent run ({ShortDate(best.Date)}); easy and long-run paces are set from it", $"a legerősebb friss futásod ({ShortDate(best.Date)}); ebből számoljuk a könnyű és hosszú futások tempóját")</small></span></li>
+                            }
+                            @if (h.MaxHeartRate is int hr)
+                            {
+                                <li><span class="routine-day">@T("Heart rate", "Pulzus")</span><span><b>max. @hr</b>
+                                    <small>@T("highest recorded value; heart-rate zones are calculated from it", "a legmagasabb mért érték; ebből számoljuk a pulzuszónákat")</small></span></li>
+                            }
+                            @foreach (var season in h.Seasonal)
+                            {
+                                <li><span class="routine-day">@season.Months(Hu)</span><span><b>@season.Name(Hu)</b> · @season.Minutes @T("min", "perc")
+                                    <small>@T("seasonal habit; mixed into easy days in these months", "szezonális szokás; ezekben a hónapokban könnyű napokra tervezzük")</small></span></li>
                             }
                         </ul>
                     </div>
@@ -113,7 +136,6 @@
         $"height:{(minutes * 100.0 / peak).ToString("F1", System.Globalization.CultureInfo.InvariantCulture)}%";
     string ShortDate(DateTime d) => d.ToString(T("d MMM", "MMM d."), Culture);
     string Day(int i) => (Hu ? new[] { "Hétfő", "Kedd", "Szerda", "Csütörtök", "Péntek", "Szombat", "Vasárnap" } : SchedulePreferences.DayNames)[i];
-    string Level(Intensity i) => i switch { Intensity.Hard => T("hard", "intenzív"), Intensity.Moderate => T("moderate", "közepes"), _ => T("easy", "könnyű") };
     string MixName(HistoryMix m) => m.Sport switch
     {
         SportType.Run => T("Running", "Futás"),

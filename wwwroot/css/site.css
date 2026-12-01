@@ -331,6 +331,7 @@ h1[tabindex="-1"]:focus { outline: none; }
 .session-kind:is(.rest, .recovery) { color: var(--diary-muted); }
 .session-target { display: flex; flex-wrap: wrap; gap: .2rem .65rem; margin: .4rem 0; font-variant-numeric: tabular-nums; }
 .session-target:empty { display: none; }
+.session-pace { color: var(--diary-muted); }
 .session-goal { font-size: .9rem; margin-bottom: 0; }
 .agenda-session summary, .race-form summary, .plan-notes summary {
     width: fit-content;
@@ -432,13 +433,13 @@ h1[tabindex="-1"]:focus { outline: none; }
 .step-nav .past b { color: var(--diary-teal); background: var(--diary-mint); border-color: transparent; }
 .planner-sheet { background: white; border: 1px solid var(--diary-rule); border-radius: .85rem; padding: clamp(1rem, 3.5cqi, 2.2rem); margin-block: 0 1.5rem; }
 .planner-sheet > fieldset:first-child { margin-top: 0; }
-.distance-picker, .day-picker { display: flex; flex-wrap: wrap; gap: .35rem; margin: .2rem 0 1.1rem; }
-.distance-picker button, .day-picker label { border: 1px solid #91a7af; color: var(--diary-ink); background: white; border-radius: .45rem; padding: .45rem .8rem; }
-.distance-picker button[aria-pressed=true], .day-picker label:has(:checked) { background: var(--diary-mint); border-color: var(--diary-teal); color: #064e45; }
+.distance-picker { display: flex; flex-wrap: wrap; gap: .35rem; margin: .2rem 0 1.1rem; }
+.distance-picker button { border: 1px solid #91a7af; color: var(--diary-ink); background: white; border-radius: .45rem; padding: .45rem .8rem; }
+.distance-picker button[aria-pressed=true] { background: var(--diary-mint); border-color: var(--diary-teal); color: #064e45; }
 .planner-sheet > .event-settings { max-width: none; margin-bottom: 1.6rem; border-bottom: 1px solid var(--diary-rule); }
 .history-disclosure { margin-bottom: 1rem; }
-.block-notice, .event-picker { background: #fff1d2; color: #4a3513; padding: 1.15rem; border-radius: .6rem; margin-bottom: 1rem; }
-.block-notice h2, .event-picker h2 { font-size: 1.35rem; }
+.event-picker { background: #fff1d2; color: #4a3513; padding: 1.15rem; border-radius: .6rem; margin-bottom: 1rem; }
+.event-picker h2 { font-size: 1.35rem; }
 .event-picker button { margin: .25rem; }
 .workout-key { display: flex; align-items: center; gap: .7rem 1rem; flex-wrap: wrap; border-top: 1px solid var(--diary-rule); margin: .5rem 0; padding-block: .75rem; }
 .workout-key svg { color: var(--diary-teal); max-width: 100%; height: auto; }
@@ -466,14 +467,13 @@ h1[tabindex="-1"]:focus { outline: none; }
     .step-nav { position: sticky; inset-block-start: 0; z-index: 3; }
     .planner-page :is(h1,[role=alert],input,select,button) { scroll-margin-top: 8rem; }
     .page .content { padding-inline: .9rem !important; }
-    .day-picker label { padding-inline: .55rem; }
 }
 .planner-sheet fieldset { border: 0; padding: 1rem 0; background: transparent; }
 .planner-sheet { border-radius: var(--corner); box-shadow: 0 5px 16px #22282008; }
 .planner-sheet :is(.form-control,.form-select), .goal-filter select, .workout-editor .form-control { border-radius: .65rem; border-color: #9da69f; background-color: #fdfdfb; }
 .planner-sheet :is(input,select):focus { border-color: var(--diary-ink); }
-.distance-picker button, .day-picker label { border-radius: 2rem; }
-.distance-picker button[aria-pressed=true], .day-picker label:has(:checked) { background: var(--diary-ink); color: white; border-color: var(--diary-ink); }
+.distance-picker button { border-radius: 2rem; }
+.distance-picker button[aria-pressed=true] { background: var(--diary-ink); color: white; border-color: var(--diary-ink); }
 .planner-sheet legend { padding: 0 .6rem 0 0; font-size: clamp(1.35rem, 3cqi, 2rem); letter-spacing: -.025em; }
 .planner-sheet small, .cross-fields small { display: block; font-size: .87rem; font-weight: 400; color: var(--diary-muted); margin: .25rem 0; }
 .planner-sheet summary, .week-breakdown summary, .month-picker summary { cursor: pointer; min-height: 44px; padding-block: .6rem; font-weight: 650; color: var(--diary-teal); }
@@ -629,11 +629,9 @@ h1[tabindex="-1"]:focus { outline: none; }
 .step-nav li:nth-last-child(-n+2) .guard-hint { left: auto; right: 0; }
 .setup-checklist .later .step-copy strong { color: var(--diary-muted); }
 .schedule-budget { display: grid; align-content: start; gap: .25rem; padding: 1rem; border-radius: .75rem; background: var(--diary-mint); }
-.schedule-budget span, .fit-controls small { font-size: .9rem; }
+.schedule-budget span { font-size: .9rem; }
 .planner-sheet .cross-editor { padding-block: 1rem; border-block: 1px solid var(--diary-rule); margin-block: 1rem; }
 .schedule-obstacle { margin-block: .8rem; color: #753b20; }
-.fit-controls { margin-block: .8rem; }
-.fit-controls small { display: block; }
 .strategy .method-options label.method-locked { background: #eff0ec; color: #565c57; border-color: #d7dad4; cursor: help; }
 .method-locked .method-sketch svg { filter: grayscale(1); }
 .method-sketch { display: block; margin-block: .35rem; }
@@ -687,3 +685,59 @@ h1[tabindex="-1"]:focus { outline: none; }
     .strategy, .cycle-overview { padding: .75rem; }
     .wizard-actions .diary-button { flex: 1 1 100%; text-align: center; }
 }
+
+/* v2 planner: finish times, week board, phases and fixed-session changes */
+.finish-times { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: .75rem 1.25rem; margin-block: .4rem .6rem; }
+.finish-times label { display: grid; gap: .35rem; align-content: start; font-weight: 650; }
+.finish-times input { font-size: 1.35rem; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: .02em; }
+.finish-times label:first-child input { border-color: var(--diary-teal); }
+.data-needs { display: grid; gap: .25rem; padding: .85rem 1rem; margin-block: .4rem 1rem; border-inline-start: 4px solid var(--diary-teal); background: var(--diary-mint); border-radius: 0 .75rem .75rem 0; }
+.data-needs strong { color: var(--diary-teal); }
+.data-needs span { font-size: .9rem; max-width: 70ch; }
+.week-board { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: .45rem; margin-block: .6rem 1rem; }
+.week-day { display: flex; flex-direction: column; gap: .45rem; min-height: 7.2rem; padding: .6rem .55rem; border: 1px solid var(--diary-rule); border-radius: .8rem; background: white; cursor: pointer; transition: border-color .15s ease-out, background-color .15s ease-out; }
+.week-day.on { border-color: var(--diary-teal); background: #f3f9f5; }
+.week-day.off { background: #f1f1ec; color: var(--diary-muted); }
+.week-day:hover { border-color: var(--diary-ink); }
+.week-day-head { display: flex; align-items: center; gap: .4rem; }
+.week-day-head input { width: 1.1rem; height: 1.1rem; flex: none; accent-color: var(--diary-teal); }
+.week-day-head b { font-size: .95rem; }
+.week-day-chips { display: flex; flex-wrap: wrap; gap: .25rem; }
+.chip { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .74rem; font-weight: 650; line-height: 1.5; padding: 0 .45rem; border-radius: 1rem; background: #eef0eb; color: var(--diary-ink); }
+.chip.long { background: #eae6f5; color: #4a4081; }
+.chip.club { background: #f9e3ce; color: #794d28; }
+.chip.fixed { background: #e3eef5; color: #234d66; }
+.chip.fixed.hard { background: #fbe3da; color: #8a2c12; }
+.chip.rest { background: transparent; border: 1px dashed #b9beb6; color: var(--diary-muted); }
+.schedule-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: .75rem 1.25rem; align-items: start; }
+.fixed-changes, .plan-warnings { margin-block: 1rem; padding: 1rem 1.1rem; border-radius: .85rem; background: #fff6e6; border: 1px solid #f0dcb4; color: #4a3513; }
+.fixed-changes h3, .plan-warnings h3 { font-size: 1.05rem; font-weight: 720; margin: 0 0 .3rem; }
+.fixed-changes p { font-size: .9rem; margin: 0 0 .4rem; }
+.fixed-changes ul, .plan-warnings ul { margin: 0; padding-inline-start: 1.1rem; }
+.fixed-changes li, .plan-warnings li { margin-block: .3rem; max-width: 80ch; }
+.fixed-changes li:first-child { list-style: none; margin-inline-start: -1.1rem; font-weight: 600; }
+details.plan-warnings summary { cursor: pointer; min-height: 44px; padding-block: .55rem; font-weight: 700; }
+.phase-line { display: flex; gap: 3px; margin-block: .8rem .4rem; min-height: 3.4rem; }
+.phase-line > span { display: flex; flex-direction: column; justify-content: center; flex-basis: 0; min-width: 4.2rem; padding: .35rem .55rem; border-radius: .5rem; overflow: hidden; color: white; }
+.phase-line b { font-size: .82rem; font-weight: 720; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.phase-line small { font-size: .72rem; opacity: .9; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.phase-base { background: #6f9b8c; }
+.phase-build { background: #28715f; }
+.phase-peak { background: #164b40; }
+.phase-taper { background: #c2843f; }
+.phase-text { font-size: .92rem; color: var(--diary-muted); max-width: 75ch; margin-bottom: 1rem; }
+.method-timing { display: block; margin-block: .45rem .2rem; padding: .4rem .6rem; border-radius: .5rem; font-size: .82rem; line-height: 1.4; background: #eef0eb; }
+.method-timing b { display: block; font-size: .8rem; font-weight: 750; }
+.method-timing.ok { background: #e3f1e8; color: #1d5a3f; }
+.method-timing.tight { background: #fbefd5; color: #6f4a0c; }
+.method-timing.unavailable { background: #f6e1da; color: #7d2c14; }
+.cross-session.cross-paused { opacity: .7; }
+.cross-session.cross-paused h4 { text-decoration: line-through; text-decoration-thickness: 1px; color: var(--diary-muted); }
+.cross-session.cross-paused .session-kind { background: #f1f1ec; color: var(--diary-muted); }
+@media (max-width: 47.98rem) {
+    .week-board { grid-template-columns: repeat(auto-fill, minmax(min(100%, 8.5rem), 1fr)); }
+    .week-day { min-height: 0; }
+    .phase-line { flex-direction: column; min-height: 0; }
+    .phase-line > span { flex-direction: row; justify-content: space-between; align-items: baseline; gap: .5rem; flex-grow: 0 !important; flex-basis: auto; }
+}
+@media (prefers-reduced-motion: reduce) { .week-day { transition: none; } }

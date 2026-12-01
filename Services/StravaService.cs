@@ -110,7 +110,8 @@ public sealed class StravaService(HttpClient http, IOptions<StravaSettings> opti
         // start_date_local carries the athlete's wall-clock time; keep it literally for weekday patterns.
         return new StravaHistoryActivity(Text(row, "sport_type") ?? Text(row, "type") ?? "", DateTime.SpecifyKind(local, DateTimeKind.Unspecified),
             meters.Value, (int)seconds.Value, Number(row, "average_heartrate"), Number(row, "max_heartrate"),
-            Number(row, "total_elevation_gain") ?? 0, Number(row, "workout_type") is double type ? (int)type : null);
+            Number(row, "total_elevation_gain") ?? 0, Number(row, "workout_type") is double type ? (int)type : null,
+            Number(row, "athlete_count") is double athletes ? (int)athletes : null);
     }
 
     private async Task<(List<T> Rows, bool Full)> ReadPagesAsync<T>(StravaLogins.Login login, Func<int, string> url,

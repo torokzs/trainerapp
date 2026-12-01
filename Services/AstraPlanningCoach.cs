@@ -13,13 +13,13 @@ public sealed class AstraPlanningCoach(HttpClient http, IOptions<AzureOpenAISett
 
     internal async Task<(CoachNoteStatus Status, string? Note)> ExplainAsync(Goal goal, IReadOnlyList<Goal> selected,
         SchedulePreferences prefs, TrainingMethodology method, DateTime today, bool hu,
-        IEnumerable<Workout> eventCalendar, IEnumerable<Workout> jointCalendar, StravaHistory? strava = null, DateTime? blockEnd = null,
+        IEnumerable<Workout> eventCalendar, IEnumerable<Workout> jointCalendar, StravaHistory? strava = null, string? phasePlan = null, IReadOnlyList<string>? warnings = null,
         DateTime? calendarStart = null, CancellationToken ct = default)
     {
         if (!IsConfigured) return (CoachNoteStatus.Unconfigured, null);
         var from = calendarStart?.Date ?? today;
         var firstMonday = RaceCalendar.Monday(from);
-        var end = blockEnd ?? goal.EventDate.Date;
+        var end = goal.EventDate.Date;
         var rows = eventCalendar.Where(w => w.ScheduledDate >= from && w.ScheduledDate <= end)
             .OrderBy(w => w.ScheduledDate).ToLookup(w => RaceCalendar.Monday(w.ScheduledDate));
         var jointWeeks = jointCalendar.Where(w => w.ScheduledDate >= from && w.ScheduledDate <= end)
@@ -37,6 +37,10 @@ public sealed class AstraPlanningCoach(HttpClient http, IOptions<AzureOpenAISett
         if (history.Count == 1 && prefs.OtherSportMinutesPerWeek is >= 0 and <= 3600)
             history.Add(new { sport = (goal.SportType == SportType.Run ? SportType.Ride : SportType.Run).ToString(),
                 usualWeeklyMinutes = prefs.OtherSportMinutesPerWeek });
+        // Planner texts name the athlete's events; event names are free text and never leave the app.
+        var names = selected.Append(goal).Select(g => g.Name).Where(n => !string.IsNullOrWhiteSpace(n))
+            .Distinct().OrderByDescending(n => n.Length).ToArray();
+        string Redact(string text) => names.Aggregate(text, (t, name) => t.Replace(name, "[event]"));
         var profile = new
         {
             sport = goal.SportType.ToString(),
@@ -50,7 +54,8 @@ public sealed class AstraPlanningCoach(HttpClient http, IOptions<AzureOpenAISett
             confirmedWeeklyOtherTraining = prefs.CrossTraining.Select(s =>
                 new { dayMondayIsOne = s.Day + 1, sport = s.Sport.ToString(), minutes = s.Minutes, selfRatedEffort = s.Effort }),
             selectedMethod = method.ToString(),
-            openingBlockOnly = blockEnd.HasValue,
+            datedPhases = phasePlan is null ? null : Redact(phasePlan),
+            plannerWarnings = (warnings ?? []).Select(Redact).ToArray(),
             diaryProgress = new { currentWeek = (RaceCalendar.Monday(today) - firstMonday).Days / 7 + 1,
                 scheduledTrainingSessionsBeforeToday = past.Count, markedCompleteBeforeToday = past.Count(w => w.IsCompleted) },
             scheduledWeeksForThisEvent = Enumerable.Range(0, weekCount).Select(n =>
@@ -89,7 +94,9 @@ public sealed class AstraPlanningCoach(HttpClient http, IOptions<AzureOpenAISett
             Fourth: relate the next scheduled key session and its surrounding easier days to the athlete's goal and known constraints.
             A partial or empty week is not proof of inadequate training. Race duration may be unknown and is excluded from training totals.
             Describe only the supplied calendar for this event. Do not prescribe or alter sessions, infer measurements, or promise outcomes.
-            When openingBlockOnly is true this is only an introductory block, not preparation through race day. Do not suggest race readiness.
+            datedPhases lists the phases from today to race day; when the race is far away, explain that the early months build the base
+            and the race-specific preparation starts later. plannerWarnings are facts the athlete must act on (for example fixed sessions
+            that thin out on given dates); mention the most important one in plain words without repeating the full list.
             """;
         return await CompleteAsync(instruction, JsonSerializer.Serialize(profile), ct);
     }
