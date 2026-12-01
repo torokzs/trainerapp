@@ -44,7 +44,60 @@ else
             </ol>
         </nav>
     </SectionContent>
-    @if (pickStep.HasValue)
+    @if ((step==1 && form!=null || pickStep==1) && goals.Count>0)
+    {
+        <section class="race-roster" aria-labelledby="roster-title">
+            <header>
+                <h2 id="roster-title">@T("Your races", "Versenyeid")</h2>
+                <p>@T("Tick every race you're preparing for: one calendar prepares for all of them together.", "Pipáld be, mely versenyekre készülsz: egyetlen naptár készít fel mindegyikre.")</p>
+            </header>
+            <ul class="race-rows">
+                @foreach (var g in goals)
+                {
+                    var editing = form?.Id == g.Id;
+                    var gone = g.EventDate.Date <= DateTime.Today;
+                    var inPlan = selected.Contains(g.Id);
+                    <li class="race-row @(editing?"editing":null) @(inPlan?"in-plan":null) @(gone?"gone":null)" @key="g.Id">
+                        <label class="race-pick" title="@(gone ? T("This race is over.", "Ez a verseny már lezajlott.") : T("Plan for this race", "Erre a versenyre is tervezek"))">
+                            <input type="checkbox" checked="@inPlan" disabled="@(busy || gone)" @onchange="() => Select(g.Id)" />
+                            <span class="visually-hidden">@T($"Plan for {RaceTitle(g)}", $"Tervezés: {RaceTitle(g)}")</span>
+                        </label>
+                        <span class="race-sport" aria-hidden="true">@(g.SportType==SportType.Run ? "🏃" : "🚴")</span>
+                        <span class="race-main">
+                            <b>@RaceTitle(g)</b>
+                            <small>@Km(g.TargetDistanceKm) km · @g.EventDate.ToString("yyyy. MM. dd.") · @WeeksLeft(g)</small>
+                        </span>
+                        <span class="race-goal">
+                            @if (g.TargetTime is { } t) { <b title="@T("Satisfied", "Elégedett")">@ShortTime(t)</b> } else { <i>@T("no time goal", "nincs célidő")</i> }
+                            @if (g.StretchTime is { } st) { <small title="@T("Really happy", "Nagyon elégedett")">★ @ShortTime(st)</small> }
+                        </span>
+                        <span class="race-actions">
+                            <GuardedButton class="row-button" Reason="@(BusyReason ?? (editing ? T("You are editing this race below.", "Ezt a versenyt szerkeszted lent.") : null))" OnClick="() => Edit(g.Id, 1)">@(editing ? T("Editing", "Szerkesztés alatt") : L["Edit"])</GuardedButton>
+                            <GuardedButton class="row-button danger" Reason="@BusyReason" OnClick="() => deleteId = g.Id" aria-label="@($"{L["Delete"]}: {RaceTitle(g)}")">@L["Delete"]</GuardedButton>
+                        </span>
+                        @if (deleteId==g.Id)
+                        {
+                            <div class="race-confirm" role="alert">
+                                <span>@T("Delete this race and its planned sessions? Other races keep their plans.", "Törlöd ezt a versenyt és a tervezett edzéseit? A többi verseny terve megmarad.")</span>
+                                <button type="button" class="btn btn-danger" @onclick="() => Delete(g.Id)">@L["Delete"]</button>
+                                <button type="button" class="btn btn-secondary" @onclick="() => deleteId=null">@L["Cancel"]</button>
+                            </div>
+                        }
+                    </li>
+                }
+                @if (form is { Id: 0 })
+                {
+                    <li class="race-row editing new"><span class="race-sport" aria-hidden="true">＋</span>
+                        <span class="race-main"><b>@T("New race", "Új verseny")</b><small>@T("Fill in the details below.", "Lent add meg az adatait.")</small></span></li>
+                }
+            </ul>
+            @if (form is not { Id: 0 })
+            {
+                <GuardedButton class="diary-button secondary race-add" Reason="@BusyReason" OnClick="NewGoal">+ @L["NewGoal"]</GuardedButton>
+            }
+        </section>
+    }
+    @if (pickStep is int picking && picking != 1)
     {
         <section class="event-picker"><h2>@T("Which event do you want to edit?", "Melyik verseny adatait módosítod?")</h2>
             @foreach(var g in goals){ <button type="button" class="diary-button secondary" @onclick="() => Edit(g.Id,pickStep.Value)">@g.Name · @g.EventDate.ToString("yyyy-MM-dd")</button> }
@@ -89,14 +142,40 @@ else
                     var stretch = ParseTime(stretchText, form);
                 }
                 <div class="finish-times">
-                    <label>@(run ? T("I'd be satisfied with (required)", "Ezzel az idővel elégedett lennék (kötelező)") : T("I'd be satisfied with (optional)", "Ezzel az idővel elégedett lennék (opcionális)"))
-                        <input class="form-control" inputmode="numeric" placeholder="@(form.TargetDistanceKm>=30 ? "4:30" : form.TargetDistanceKm>=15 ? "2:05" : "55:00")" @bind="satisfiedText" @bind:event="oninput" required="@run" />
+                    <div class="time-field primary">
+                        <label for="satisfied-time">@(run ? T("I'd be satisfied with (required)", "Ezzel az idővel elégedett lennék (kötelező)") : T("I'd be satisfied with (optional)", "Ezzel az idővel elégedett lennék (opcionális)"))</label>
+                        <div class="time-stepper">
+                            <button type="button" aria-label="@T($"{StepOf(form, satisfied)} minutes faster", $"{StepOf(form, satisfied)} perccel gyorsabb")" @onclick="() => Nudge(false, -1)">−@StepOf(form, satisfied)′</button>
+                            <input id="satisfied-time" class="form-control" inputmode="decimal" placeholder="@ShortTime(TypicalTime(form))" @bind="satisfiedText" @bind:event="oninput" required="@run" />
+                            <button type="button" aria-label="@T($"{StepOf(form, satisfied)} minutes slower", $"{StepOf(form, satisfied)} perccel lassabb")" @onclick="() => Nudge(false, 1)">+@StepOf(form, satisfied)′</button>
+                        </div>
+                        <div class="time-chips" role="group" aria-label="@T("Quick choices", "Gyors választás")">
+                            @foreach (var choice in TimeChoices(form))
+                            {
+                                <button type="button" aria-pressed="@(satisfied == choice ? "true" : "false")" @onclick="() => satisfiedText = ShortTime(choice)">@ShortTime(choice)</button>
+                            }
+                        </div>
                         <small>@TimeEcho(satisfied, form)</small>
-                    </label>
-                    <label>@T("I'd be really happy with (optional)", "Ezzel nagyon elégedett lennék (opcionális)")
-                        <input class="form-control" inputmode="numeric" placeholder="@(form.TargetDistanceKm>=30 ? "4:00" : form.TargetDistanceKm>=15 ? "1:55" : "50:00")" @bind="stretchText" @bind:event="oninput" />
+                    </div>
+                    <div class="time-field">
+                        <label for="stretch-time">@T("I'd be really happy with (optional)", "Ezzel nagyon elégedett lennék (opcionális)")</label>
+                        <div class="time-stepper">
+                            <button type="button" aria-label="@T("Faster", "Gyorsabb")" @onclick="() => Nudge(true, -1)">−@StepOf(form, stretch ?? satisfied)′</button>
+                            <input id="stretch-time" class="form-control" inputmode="decimal" placeholder="@(satisfied is { } sat ? ShortTime(sat - TimeSpan.FromMinutes(StepOf(form, sat))) : "")" @bind="stretchText" @bind:event="oninput" />
+                            <button type="button" aria-label="@T("Slower", "Lassabb")" @onclick="() => Nudge(true, 1)">+@StepOf(form, stretch ?? satisfied)′</button>
+                        </div>
+                        @if (satisfied is { } happy)
+                        {
+                            <div class="time-chips" role="group" aria-label="@T("Quick choices", "Gyors választás")">
+                                @foreach (var choice in Enumerable.Range(1, 3).Select(i => happy - TimeSpan.FromMinutes(i * StepOf(form, happy))).Where(c => ParseTime(ShortTime(c), form) is not null))
+                                {
+                                    <button type="button" aria-pressed="@(stretch == choice ? "true" : "false")" @onclick="() => stretchText = ShortTime(choice)">★ @ShortTime(choice)</button>
+                                }
+                                @if (stretch is not null) { <button type="button" class="clear" @onclick="() => stretchText = null">@T("Clear", "Törlés")</button> }
+                            </div>
+                        }
                         <small>@(stretch is null ? T("Your dream time on a perfect day. The plan stays on the satisfied time; this one only shows how much room there is.", "Az álomidő, ha minden összejön. A terv az elégedett időre épül, ez csak azt mutatja, mekkora a mozgástér.") : TimeEcho(stretch, form))</small>
-                    </label>
+                    </div>
                 </div>
                 @if (run && TrainingTargets.CurrentEquivalent(RecentBest, form.TargetDistanceKm) is TimeSpan today)
                 {
@@ -109,7 +188,7 @@ else
                         <input class="form-control" placeholder="6:15" @onchange="SetPace" />
                     </label>
                 }
-                <p class="diary-note">@T("Type hours and minutes, e.g. 4:30 for a marathon or 55:00 for a 10 km.", "Óra:perc formában írd, pl. maratonra 4:30, 10 km-re 55:00.")</p>
+                <p class="diary-note">@T("Tap a time, use − / +, or type it: 4:30, 4.30 or 270 (minutes) all work.", "Koppints egy időre, használd a − / + gombot, vagy gépeld be: 4:30, 4.30 vagy 270 (perc) is jó.")</p>
                 <details class="field-extras"><summary>@T("Name and course details (optional)", "Név és pályaadatok (opcionális)")</summary>
                     <label>@T("Recent official result at this distance (minutes, optional)", "Friss hivatalos eredmény ezen a távon (perc, nem kötelező)") <InputNumber class="form-control" @bind-Value="form.RecentResultMinutes" min="1" max="6000" /></label>
                     <label>@T("Event name", "A verseny neve") <InputText class="form-control" @bind-Value="form.Name" maxlength="100" /><small>@T("Helps you tell races apart.", "A naptárban segít megkülönböztetni a versenyeidet.")</small></label>
@@ -166,27 +245,17 @@ else
         </EditForm>
     }
 
-    @if (goals.Count>0 && form==null)
+    @if (goals.Count>0 && form==null && step>=3)
     {
         <section class="race-form planner-sheet">
             @if (step==3)
             {
-            <details class="event-settings" open="@(goals.Count>1 || selected.Count==0)"><summary>@T("Events in this calendar", "Versenyek ebben a naptárban") (@selected.Count)</summary>
-            <p>@T("Select events to plan together. Unselected events keep their completed workouts, not future sessions.", "Jelöld be az együtt tervezendő célokat. A kihagyott események teljesített edzései megmaradnak, a jövőbeliek nem.")</p>
-            @foreach (var g in goals)
-            {
-                <div class="border-bottom py-2 d-flex flex-wrap align-items-center gap-2">
-                    <label class="flex-grow-1"><input type="checkbox" checked="@selected.Contains(g.Id)" @onchange="() => Select(g.Id)" /> <strong>@g.Name</strong> · @GoalFacts(g)</label>
-                    <button class="btn btn-outline-secondary" @onclick="() => Edit(g.Id)">@L["Edit"]</button>
-                    <button class="btn btn-outline-danger" @onclick="() => deleteId=g.Id">@L["Delete"]</button>
-                </div>
-                @if (deleteId==g.Id)
-                {
-                    <p role="alert">@T("Delete this event and its workouts?", "Törlöd az eseményt és az edzéseit?") <button class="btn btn-danger" @onclick="() => Delete(g.Id)">@L["Delete"]</button> <button class="btn btn-secondary" @onclick="() => deleteId=null">@L["Cancel"]</button></p>
-                }
-            }
-            <button type="button" class="btn btn-link" @onclick="NewGoal">+ @L["NewGoal"]</button>
-            </details>
+            <div class="calendar-races">
+                <span>@T("Planning for", "Erre tervezünk"):</span>
+                @foreach (var g in SelectedGoals) { <span class="chip race">@(g.SportType==SportType.Run ? "🏃" : "🚴") @RaceTitle(g) · @g.EventDate.ToString("MM. dd.")</span> }
+                @if (selected.Count==0) { <span class="chip rest">@T("no race selected", "nincs kijelölt verseny")</span> }
+                <GuardedButton class="btn btn-link" Reason="@BusyReason" OnClick="() => GoToStep(1)">@T("Manage races", "Versenyek kezelése")</GuardedButton>
+            </div>
             <fieldset class="schedule-days"><legend>@T("Your week", "A heted")</legend>
                 <p>@T("Tick the days you can train. The cards show your long day, club and fixed sessions; the calendar won't fill every ticked day.", "Pipáld be, mely napokon érsz rá. A kártyákon látod a hosszú napot, a klubot és a fix edzéseket; nem kerül minden bejelölt napra edzés.")</p>
                 <div class="week-board">
@@ -442,7 +511,7 @@ else
             else if (target == 1 || target == 2 && setup.MissingHistory == null)
             {
                 if (form is not null && form.Id != 0) MoveTo(target);
-                else if (selected.Count == 1) await Edit(setup.Race.Id, target);
+                else if (selected.Count == 1 || target == 1) await Edit(setup.Race.Id, target);
                 else { form = null; MoveTo(3); pickStep = target; }
             }
             else if (setup.MissingHistory is { } missing) await Edit(missing.Id, 2);
@@ -529,6 +598,44 @@ else
     string? GenerateReason => BusyReason ?? (selected.Count==0 || profiles.Count!=selected.Count ? error ?? T("A valid calendar preview is required.","Előbb tervezhető beosztás kell.") :
         NeedsReplace && !replaceLegacy ? T("Confirm replacement of the old plan first.", "Előbb erősítsd meg a régi terv cseréjét.") : null);
     TimeSpan? ParseTime(string? text, Goal g) => TrainingTargets.ParseFinishTime(text, g.SportType, g.TargetDistanceKm);
+    static string ShortTime(TimeSpan t) => t.TotalHours >= 1 && t.Seconds == 0 ? $"{(int)t.TotalHours}:{t.Minutes:D2}" : TrainingTargets.Time(t);
+    string WeeksLeft(Goal g)
+    {
+        int days = (g.EventDate.Date - DateTime.Today).Days;
+        return days <= 0 ? T("finished", "lezajlott") : days < 14 ? T($"in {days} days", $"{days} nap múlva") : T($"in {days / 7} weeks", $"{days / 7} hét múlva");
+    }
+    /// <summary>A typical finish for the distance: today's Strava equivalent, else 6:15/km running or 25 km/h riding.</summary>
+    TimeSpan TypicalTime(Goal g) =>
+        g.SportType == SportType.Run && TrainingTargets.CurrentEquivalent(RecentBest, g.TargetDistanceKm) is TimeSpan today ? today
+        : g.SportType == SportType.Run ? TimeSpan.FromSeconds(g.TargetDistanceKm * 375) : TimeSpan.FromHours(g.TargetDistanceKm / 25);
+    static int StepOf(Goal g, TimeSpan? around)
+    {
+        double minutes = (around ?? TimeSpan.FromSeconds(g.SportType == SportType.Run ? g.TargetDistanceKm * 375 : g.TargetDistanceKm * 144)).TotalMinutes;
+        return minutes >= 180 ? 15 : minutes >= 90 ? 10 : minutes >= 40 ? 5 : 1;
+    }
+    IEnumerable<TimeSpan> TimeChoices(Goal g)
+    {
+        var center = TypicalTime(g);
+        int step = StepOf(g, center);
+        double mid = Math.Round(center.TotalMinutes / step) * step;
+        return Enumerable.Range(-3, 7).Select(i => TimeSpan.FromMinutes(mid + i * step)).Where(t => t > TimeSpan.Zero && ParseTime(ShortTime(t), g) == t);
+    }
+    void Nudge(bool stretchField, int sign)
+    {
+        if (form is null) return;
+        var satisfied = ParseTime(satisfiedText, form);
+        var current = stretchField ? ParseTime(stretchText, form) : satisfied;
+        // An empty "really happy" field starts one step faster than the satisfied time.
+        if (current is null && stretchField && satisfied is { } s) { current = s; sign = -1; }
+        var from = current ?? TypicalTime(form);
+        int step = StepOf(form, from);
+        double minutes = from.TotalMinutes / step;
+        // Snap to the step grid first, so 4:37 goes to 4:30 or 4:45 instead of 4:22 or 4:52.
+        var next = TimeSpan.FromMinutes((sign > 0 ? Math.Floor(minutes) + 1 : Math.Ceiling(minutes) - 1) * step);
+        if (current is null) next = TimeSpan.FromMinutes(Math.Round(minutes) * step);
+        if (ParseTime(ShortTime(next), form) != next) return;
+        if (stretchField) stretchText = ShortTime(next); else satisfiedText = ShortTime(next);
+    }
     string TimeEcho(TimeSpan? t, Goal g) => t is not { } v ? "" : g.SportType==SportType.Run
         ? $"= {TrainingTargets.Time(v)} · {TrainingTargets.Pace(v.TotalSeconds/g.TargetDistanceKm)} /km"
         : $"= {TrainingTargets.Time(v)} · {g.TargetDistanceKm/v.TotalHours:0.0} km/h";
@@ -573,6 +680,12 @@ else
                 w.TrainingPlan.UserId==uid && w.TrainingPlan.Goal.UserId==uid).ToListAsync();
     }
     void FixedChanged(){ prefs.StravaRoutinesReviewed=true; placement=null; routineMessage=null; }
+    /// <summary>The athlete's own race name, or a plain distance title for names the app generated.</summary>
+    string RaceTitle(Goal g) => !Goal.IsGeneratedName(g.Name) && !string.IsNullOrWhiteSpace(g.Name) ? g.Name
+        : g.SportType == SportType.Run && Math.Abs(g.TargetDistanceKm - 42.195) < .01 ? L["Marathon"]
+        : g.SportType == SportType.Run && Math.Abs(g.TargetDistanceKm - 21.0975) < .01 ? L["HalfMarathon"]
+        : $"{Km(g.TargetDistanceKm)} km {(g.SportType == SportType.Run ? T("run", "futás") : T("ride", "kerékpár"))}";
+    string Km(double km) => (Math.Abs(km - 21.0975) < .001 ? 21.1 : km).ToString("0.###", Hu ? System.Globalization.CultureInfo.GetCultureInfo("hu-HU") : System.Globalization.CultureInfo.InvariantCulture);
     string GoalFacts(Goal g)
     {
         var sport=L[g.SportType==SportType.Run?"Running":"Cycling"];
@@ -689,6 +802,8 @@ else
         if(next<3 && form==null)
         {
             var choices=SelectedGoals.ToList();
+            // The race step always opens a race in the form, with the full race list above it.
+            if(next==1 && goals.Count>0){await Edit((choices.FirstOrDefault() ?? goals[0]).Id,1);return;}
             if(choices.Count==1){await Edit(choices[0].Id,next);return;}
             if(goals.Count==1){await Edit(goals[0].Id,next);return;}
             pickStep=next;return;
@@ -711,8 +826,8 @@ else
         form=await db.Goals.AsNoTracking().SingleAsync(g=>g.Id==id && g.UserId==Session.CurrentUserId);
         raceDate=form.EventDate;
         if (Goal.IsGeneratedName(form.Name)) form.Name="";
-        satisfiedText=form.TargetTime is { } t ? TrainingTargets.Time(t) : null;
-        stretchText=form.StretchTime is { } st ? TrainingTargets.Time(st) : null;
+        satisfiedText=form.TargetTime is { } t ? ShortTime(t) : null;
+        stretchText=form.StretchTime is { } st ? ShortTime(st) : null;
         ForgetPrefill(); MoveTo(next);
     }
     async Task SubmitStep()
@@ -780,7 +895,12 @@ else
             foreach(var p in otherPlans) p.NeedsRebuild=true;
         }
         db.Goals.Remove(goal); await db.SaveChangesAsync();
-        selected.Remove(id);prefs.MethodChoices.Remove(id);deleteId=null;await Load();
+        selected.Remove(id);prefs.MethodChoices.Remove(id);deleteId=null;
+        bool editedThis = form?.Id == id;
+        await Load();
+        // Deleting the race being edited opens the next one (or a new race form when none is left).
+        if (editedThis && goals.Count > 0) await Edit((SelectedGoals.FirstOrDefault() ?? goals[0]).Id, 1);
+        notice = T("Race deleted.", "A versenyt töröltük.");
     }
     async Task ReviewAsync(bool saveDraft = true)
     {
