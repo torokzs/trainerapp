@@ -17,6 +17,8 @@
 
 ## Mit válasszon az app?
 
+**Mennyi előzmény kell?** Kiindulásként megtartjuk a 13 hetet (91 nap). A heti időt és gyakoriságot az utolsó 4 hétből, a hosszú edzést 6 hétből, az ismétlődő keresztedzéseket 8 hétből becsüljük. Ez termékdöntés, nem a maratoni alkalmasság tesztje. A [sportolói terhelés követéséről szóló konszenzus](https://journals.humankinetics.com/view/journals/ijspp/12/s2/article-pS2-161.xml) az egyéni terhelés értelmezéséhez ad hátteret, nem ír elő hat hónap Strava-adatot. Fél év vagy egy teljes szezon hasznos háttér egy korábbi verseny, kihagyás vagy szezonális bringázás értelmezéséhez. Egy régi csúcshét viszont nem jó kezdőterhelés. A 13 hétnél hosszabb rendszeres múltat megadhatod kézzel; egy szokatlan közelmúlt után a kiinduló heti perceket is javíthatod.
+
 Az **intenzitáselosztás** (piramidális vagy polarizált), az **edzésmennyiség**, az **időbeli szervezés** (hagyományos vagy blokkos) és az **egyes edzéselemek** (küszöbszakasz, hosszú edzés, futás–gyaloglás) külön döntések. A piramidális megközelítésben a legtöbb idő könnyű, kevesebb közepes és a legkevesebb magas intenzitású. A polarizáltban a könnyű munka mellé elkülönített nehezebb inger társul, kevés köztes munkával. Az edzésidő és az edzések darabszáma szerinti arány nem felcserélhető.
 
 | Esemény és cél | Első jelölt és indok | Mikor válasszunk mást? |

@@ -11,6 +11,35 @@ public class TrainingPlanGenerator(IDbContextFactory<AppDbContext> factory, Astr
     public Task<IReadOnlyList<CrossTrainingSlot>> RecognizeCrossTrainingAsync(IReadOnlyList<CrossTrainingEntry> entries, CancellationToken ct) =>
         coach.RecognizeAsync(entries, ct);
 
+    public async Task<string> RefreshExplanationAsync(int userId, int planId, bool hu, StravaHistory? history, CancellationToken ct)
+    {
+        string T(string en, string magyar) => hu ? magyar : en;
+        var today = DateTime.Today;
+        await using var db = await factory.CreateDbContextAsync(ct);
+        var owned = db.TrainingPlans.Where(p => p.ManualBaseline && p.UserId == userId && p.Goal.UserId == userId && p.Goal.IsActive);
+        var plans = await owned.AsNoTracking().Include(p => p.Goal).Include(p => p.Workouts)
+            .Where(p => p.EndDate >= today).ToListAsync(ct);
+        var plan = plans.SingleOrDefault(p => p.Id == planId) ??
+            throw new PlanInputException(T("Open a current plan to request a new explanation.", "Új magyarázatot aktív, folyamatban lévő tervhez kérhetsz."));
+        var previous = PlanExplanation.Read(plan.AiDescription);
+        if (!previous.OpeningBlock && plan.Goal.EventDate.Date != plan.EndDate.Date)
+            throw new PlanInputException(T("The race date has changed. Rebuild the calendar before requesting a new assessment.",
+                "A verseny dátuma megváltozott. Új értékelés előtt tervezd újra a naptárt."));
+        var prefs = SchedulePreferences.FromJson(plan.Goal.SchedulePreferencesJson);
+        var (status, note) = await coach.ExplainAsync(plan.Goal, plans.Select(p => p.Goal).ToList(), prefs, plan.Methodology, today, hu,
+            plan.Workouts, plans.SelectMany(p => p.Workouts), history, previous.OpeningBlock ? plan.EndDate : null, plan.StartDate, ct);
+        if (status != CoachNoteStatus.Available)
+            throw new PlanInputException(T("No new AI explanation was available. Your calendar and previous note are unchanged.",
+                "Nem érkezett új AI-magyarázat. A naptárad és a korábbi magyarázatod nem változott."));
+        var updated = PlanExplanation.Store(previous.LocalRationale ?? previous.LegacyText ?? TrainingMethodologyInfo.GetDisplayName(plan.Methodology, hu),
+            status, note, previous.OpeningBlock);
+        var saved = await owned.Where(p => p.Id == planId && p.AiDescription == plan.AiDescription && p.EndDate == plan.EndDate)
+            .ExecuteUpdateAsync(set => set.SetProperty(p => p.AiDescription, updated), ct);
+        if (saved != 1) throw new PlanInputException(T("The plan changed. Reload before refreshing the explanation.",
+            "Közben megváltozott a terv. Töltsd újra, mielőtt új magyarázatot kérsz."));
+        return updated;
+    }
+
     public async Task GenerateAsync(int userId, IReadOnlyCollection<int> ids, SchedulePreferences prefs, string language,
         bool requestCoach, bool replaceLegacy, StravaHistory? history = null, bool openingBlock = false)
     {

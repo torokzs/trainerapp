@@ -8,27 +8,9 @@
         </button>
     </div>
 </div>
-<div id="app-navigation" class="@(collapsed ? "collapse" : "") nav-scrollable">
-    <nav class="flex-column" aria-label="@(Hu ? "Főmenü" : "Main menu")" @onclick="() => collapsed = true">
-        <div class="nav-item px-3">
-            <NavLink class="nav-link" href="" Match="NavLinkMatch.All">
-                <span class="oi oi-home" aria-hidden="true"></span> @(Hu ? "Ma" : "Today")
-            </NavLink>
-        </div>
-        @if (IsLoggedIn)
-        {
-            <div class="nav-item px-3">
-                <NavLink class="nav-link" href="goals"><span class="oi oi-target" aria-hidden="true"></span> @(Hu ? "Felkészülés tervezése" : "Race planner")</NavLink>
-            </div>
-            <div class="nav-item px-3">
-                <NavLink class="nav-link" href="plan"><span class="oi oi-calendar" aria-hidden="true"></span> @(Hu ? "Naptár" : "Calendar")</NavLink>
-                @if (IsGenerating) { <span role="status" class="text-light">@(Hu ? "Terv készül…" : "Preparing plan…")</span> }
-            </div>
-            <div class="nav-item px-3">
-                <NavLink class="nav-link" href="activities"><span class="oi oi-list-rich" aria-hidden="true"></span> @L["Activities"]</NavLink>
-            </div>
-        }
-    </nav>
+<div id="app-navigation" class="@(collapsed ? "collapse" : "") nav-scrollable" @onclick="() => collapsed = true">
+    <AppMenuLinks Hu="Hu" SignedIn="IsLoggedIn" />
+    @if (IsGenerating) { <span role="status" class="text-light px-3">@(Hu ? "Terv készül…" : "Preparing plan…")</span> }
 </div>
 <SectionOutlet SectionName="planning-navigation" />
 

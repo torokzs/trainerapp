@@ -20,6 +20,24 @@ public class RacePlanningTests
     static SchedulePreferences Schedule()=>new(){ MaxMinutesPerWeek=320,MaxSessionsPerWeek=3,
         AvailableDays=[false,true,false,true,false,true,false], PreferredLongRunDay=5 };
 
+    [Fact]
+    public void CalendarChecklistResumesFromSavedInputsAcrossSelectedUpcomingEvents()
+    {
+        var old = Event(); old.EventDate = Start;
+        var paused = Event(id: 2); paused.IsActive = false;
+        Assert.Equal(1, CalendarSetup.From([old, paused], Start).NextStep);
+        var race = Event(id: 3); race.BaseWeeks = null;
+        Assert.Same(race, CalendarSetup.From([old, paused, race], Start).MissingHistory);
+        Assert.Equal(2, CalendarSetup.From([race], Start).NextStep);
+        race.BaseWeeks = 12;
+        Assert.Equal(3, CalendarSetup.From([race], Start).NextStep);
+        race.SchedulePreferencesJson = "{}";
+        Assert.Equal(3, CalendarSetup.From([race], Start).NextStep);
+        race.SchedulePreferencesJson = Schedule().ToJson();
+        Assert.Equal(4, CalendarSetup.From([race], Start).NextStep);
+        Assert.Equal(3, CalendarSetup.From([race, Event(id: 4)], Start).NextStep);
+    }
+
     [Theory]
     [InlineData(SportType.Run,false,"hu")]
     [InlineData(SportType.Ride,false,"en")]

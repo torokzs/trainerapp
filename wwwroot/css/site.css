@@ -109,6 +109,31 @@ a, .btn-link {
     margin: .5rem 0 1.5rem;
 }
 .diary-heading h1 { margin: 0; }
+.app-menu { display: flex; flex-direction: column; padding: .8rem; gap: .25rem; }
+.app-menu a { display: flex; gap: .85rem; align-items: center; min-height: 46px; padding: .6rem .8rem; color: #e2edf1; border-radius: .4rem; text-decoration: none; line-height: 1.25; }
+.app-menu a:hover { background: #29485d; color: white; }
+.app-menu a[aria-current="page"] { color: white; background: #314e62; font-weight: 700; }
+.app-menu a:focus-visible { outline-color: #b6ec8e; }
+.app-menu .oi { width: 1.1rem; text-align: center; flex: none; }
+.account-menu { background: var(--diary-ink); }
+.account-menu .app-menu { flex-direction: row; flex-wrap: wrap; max-width: 84rem; margin-inline: auto; }
+.setup-checklist { max-width: 45rem; }
+.setup-checklist h2 { font-size: clamp(1.3rem, 3cqi, 1.7rem); margin: 0 0 .4rem; }
+.setup-checklist > p { color: var(--diary-muted); margin-bottom: 1.25rem; }
+.setup-checklist ol { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--diary-rule); }
+.setup-checklist li { border-bottom: 1px solid var(--diary-rule); }
+.setup-checklist li > :is(a, div) { display: flex; align-items: center; gap: clamp(.55rem,2cqi,1rem); padding: .85rem .75rem; min-height: 4.5rem; color: var(--diary-ink); text-decoration: none; }
+.setup-checklist li > a:hover .step-copy strong { text-decoration: underline; }
+.setup-checklist .next { background: var(--diary-ink); border-radius: .5rem; }
+.setup-checklist .next a { color: white; }
+.step-number { display: grid; place-items: center; width: 2rem; height: 2rem; flex: none; border: 1px solid #79919b; border-radius: 50%; font-variant-numeric: tabular-nums; }
+.next .step-number { background: #c8eda9; color: var(--diary-ink); border-color: transparent; font-weight: 700; }
+.done .step-number { background: var(--diary-mint); color: var(--diary-teal); }
+.step-copy { display: grid; gap: .15rem; }
+.step-copy strong { font-size: 1.08rem; }
+.step-copy small, .step-copy > span { color: var(--diary-muted); }
+.next .step-copy small, .next .step-copy > span { color: #d3e2ea; }
+.step-action { margin-inline-start: auto; font-size: 1.3rem; }
 .diary-heading time, .diary-note, .session-goal, .day-off { color: var(--diary-muted); }
 .diary-intro {
     padding-block: clamp(1.5rem, 7cqi, 5rem);
@@ -416,6 +441,11 @@ a, .btn-link {
 .strategy > h3, .cycle-header h2 { font-size: clamp(1.4rem,3cqi,2rem); margin: 0 0 .5rem; }
 .strategy > label { display: block; font-weight: 650; max-width: 38rem; }
 .strategy > strong { color: var(--diary-teal); }
+.strategy .method-options label { display: flex; gap: .75rem; align-items: baseline; margin: 0; padding: .8rem; border-block-end: 1px solid var(--diary-rule); cursor: pointer; }
+.method-options input { flex: none; accent-color: var(--diary-teal); }
+.method-options label:has(:checked) { background: var(--diary-mint); }
+.method-options label:has(:disabled) { cursor: auto; color: var(--diary-muted); }
+.method-options label b { font-size: .85rem; font-weight: 500; }
 .strategy > details, .season-profile details, .week-breakdown p { max-width: none; }
 .chosen-reason, .coach-choice { padding: 1rem; margin-top: 1rem; background: var(--diary-mint); }
 .cycle-header, .season-caption, .connection-receipt { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: .4rem 1rem; }
@@ -443,6 +473,9 @@ a, .btn-link {
 .coach-readout { display: grid; gap: .8rem 1.5rem; margin-block: 1rem 0; }
 .coach-readout p { white-space: pre-line; max-width: 68ch; margin: .35rem 0 0; }
 .coach-readout > :last-child { background: #f5f2e9; padding: .8rem 1rem; }
+.coach-analysis p + p { margin-top: .9rem; }
+.coach-analysis small { display: block; color: var(--diary-muted); margin-block: .4rem; }
+.coach-analysis button { margin-top: 1rem; }
 .month-picker label { display: block; max-width: 18rem; }
 .cross-list li { justify-content: space-between; border-bottom: 1px solid var(--diary-rule); }
 .cross-session .session-kind { color: #794d28; }
@@ -518,7 +551,7 @@ a, .btn-link {
     .strava-facts { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @container (min-width: 48rem) {
-    .coach-readout { grid-template-columns: repeat(2,minmax(0,1fr)); }
+    .coach-readout { grid-template-columns: minmax(0,1fr) minmax(0,2fr); }
 }
 @container (max-width: 28rem) {
     .week-breakdown li, .season-facts dt { font-size: .82rem; }

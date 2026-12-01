@@ -1,0 +1,36 @@
+@implements IDisposable
+@inject NavigationManager Navigation
+
+<nav class="app-menu" aria-label="@(Hu ? "Főmenü" : "Main menu")">
+    @foreach (var (url, label, icon) in Links)
+    {
+        <a href="@url" aria-current="@(Active == url ? "page" : null)" target="@(url == "/account" ? "_top" : null)">
+            <span class="oi @icon" aria-hidden="true"></span>@label
+        </a>
+    }
+</nav>
+
+@code {
+    [Parameter] public bool Hu { get; set; }
+    [Parameter] public bool SignedIn { get; set; }
+    private IEnumerable<(string, string, string)> Links
+    {
+        get
+        {
+            yield return ("/", Hu ? "Edzésnaptár" : "Training calendar", "oi-calendar");
+            yield return ("/activities", Hu ? "Tevékenységek" : "Activities", "oi-list-rich");
+            yield return ("/goals/race", Hu ? "Cél megadása" : "Set a goal", "oi-flag");
+            yield return ("/goals/method", Hu ? "Edzésmódszer" : "Training method", "oi-compass");
+            if (SignedIn) yield return ("/account", Hu ? "Fiók" : "Account", "oi-person");
+        }
+    }
+    private string Active => new Uri(Navigation.Uri).AbsolutePath.TrimEnd('/').ToLowerInvariant() switch
+    {
+        "" or "/plan" => "/",
+        "/goals" or "/goals/history" or "/goals/schedule" => "/goals/race",
+        var path => path
+    };
+    protected override void OnInitialized() => Navigation.LocationChanged += LocationChanged;
+    private void LocationChanged(object? sender, LocationChangedEventArgs args) => _ = InvokeAsync(StateHasChanged);
+    public void Dispose() => Navigation.LocationChanged -= LocationChanged;
+}

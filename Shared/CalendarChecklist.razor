@@ -1,0 +1,41 @@
+@inject LocalizationService L
+
+<section class="setup-checklist" aria-labelledby="setup-title">
+    <h2 id="setup-title">@T("Set up your training week", "Állítsd össze az edzéshetedet")</h2>
+    <p>@T("Once you save your plan, this page opens on the current week.", "A terv mentése után itt mindig az aktuális edzésheted nyílik meg.")</p>
+    <ol>
+        @foreach (var (title, detail, i) in Steps.Select((s, i) => (s.Title, s.Detail, i)))
+        {
+            var status = i < Next ? T("Done", "Kész") : i == Next ? T("Next", "Következik") : T("Later", "Ezután");
+            <li class="@(i == Next ? "next" : i < Next ? "done" : "later")" aria-current="@(i == Next ? "step" : null)">
+                @if (i <= Next)
+                {
+                    <a href="@(i == 0 ? SignedIn ? "/activities" : "/strava/login" : CalendarSetup.Path(i))" target="@(i == 0 && !SignedIn ? "_top" : null)">
+                        @Row(i, title, detail, status)<span class="step-action" aria-hidden="true">→</span>
+                    </a>
+                }
+                else { <div>@Row(i, title, detail, status)</div> }
+            </li>
+        }
+    </ol>
+</section>
+
+@code {
+    [Parameter] public bool SignedIn { get; set; }
+    [Parameter, EditorRequired] public CalendarSetup Setup { get; set; } = null!;
+    private string T(string en, string hu) => L.CurrentLanguage == "hu" ? hu : en;
+    private int Next => SignedIn ? Setup.NextStep : 0;
+    private (string Title, string Detail)[] Steps => [
+        (SignedIn ? T("Strava connected", "Strava csatlakoztatva") : T("Connect with Strava", "Kapcsolódás a Stravához"),
+            SignedIn ? T("View your activities.", "Tevékenységeid megtekintése.") : T("Sign in to open your own diary.", "Jelentkezz be a saját edzésnaplódba.")),
+        (T("Set a race goal", "Versenycél megadása"), Setup.Race is { } g ? $"{g.Name} · {g.EventDate:yyyy-MM-dd}" : T("Choose the sport, distance and race day.", "Válassz sportágat, távot és versenynapot.")),
+        (T("Confirm your training history", "Edzésmúlt megerősítése"), T("Check your usual week and longest session, or enter them yourself.", "Ellenőrizd a szokásos hetedet és a leghosszabb edzésedet, vagy add meg őket kézzel.")),
+        (T("Set your weekly availability", "Heti beosztás megadása"), T("Choose training days and the time you can set aside.", "Jelöld meg az edzésnapokat és a rájuk szánható időt.")),
+        (T("Choose a method and build the calendar", "Edzésmódszer választása és naptárkészítés"), T("Compare the recommendation and alternatives before saving.", "Mentés előtt nézd meg az ajánlott módszert és az alternatívákat."))
+    ];
+    private RenderFragment Row(int i, string title, string detail, string status) => __builder =>
+    {
+        <span class="step-number" aria-hidden="true">@(i < Next ? "✓" : (i + 1).ToString())</span>
+        <span class="step-copy"><small>@status</small><strong>@title</strong><span>@detail</span></span>
+    };
+}

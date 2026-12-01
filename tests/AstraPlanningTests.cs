@@ -216,6 +216,39 @@ public class AstraPlanningTests
     }
 
     [Fact]
+    public async Task CurrentAssessmentUsesSavedWorkoutsAndUpdatesOnlyTheOwnersExplanation()
+    {
+        using var conn = new SqliteConnection("Data Source=:memory:");
+        var factory = Open(conn); using var db = factory.CreateDbContext();
+        var goal = Event(11, SportType.Run, 12, 180);
+        await Seed(db, goal);
+        var capture = new Capture(() => Result(Reply("Your recent running base.\n\nWhy this week matters.")));
+        using var http = new HttpClient(capture);
+        var planner = Planner(http, factory, Config());
+        await planner.GenerateAsync(1, [goal.Id], new() { MaxMinutesPerWeek = 300 }, "en", false, false);
+        var plan = await db.TrainingPlans.SingleAsync();
+        plan.StartDate = RaceCalendar.Monday(DateTime.Today).AddDays(-7);
+        db.Workouts.Add(new Workout { TrainingPlanId=plan.Id, SportType=SportType.Run, WorkoutType=WorkoutType.Easy,
+            ScheduledDate=plan.StartDate, TargetDurationMinutes=33, IsCompleted=true });
+        await db.SaveChangesAsync();
+        var before = await db.Workouts.AsNoTracking().OrderBy(w => w.Id).Select(w => new { w.Id, w.ScheduledDate, w.TargetDurationMinutes, w.IsCompleted }).ToListAsync();
+        await Assert.ThrowsAsync<PlanInputException>(() => planner.RefreshExplanationAsync(2, plan.Id, false, null, default));
+        Assert.Empty(capture.Requests);
+        var notes = await planner.RefreshExplanationAsync(1, plan.Id, true, RacePlanningTests.History(), default);
+        var profile = Profile(Assert.Single(capture.Requests));
+        var progress = profile.GetProperty("diaryProgress");
+        Assert.Equal(2, progress.GetProperty("currentWeek").GetInt32());
+        Assert.Equal(1, progress.GetProperty("markedCompleteBeforeToday").GetInt32());
+        Assert.Equal(33, profile.GetProperty("scheduledWeeksForThisEvent")[0].GetProperty("trainingMinutesForThisEvent").GetInt32());
+        Assert.Equal(before, await db.Workouts.AsNoTracking().OrderBy(w => w.Id).Select(w => new { w.Id, w.ScheduledDate, w.TargetDurationMinutes, w.IsCompleted }).ToListAsync());
+        Assert.Equal(notes, (await db.TrainingPlans.AsNoTracking().SingleAsync()).AiDescription);
+        Assert.Equal(DateOnly.FromDateTime(DateTime.Today), PlanExplanation.Read(notes).AsOf);
+        using var offline = new HttpClient(new Capture(() => Result("", HttpStatusCode.ServiceUnavailable)));
+        await Assert.ThrowsAsync<PlanInputException>(() => Planner(offline, factory, Config()).RefreshExplanationAsync(1, plan.Id, true, null, default));
+        Assert.Equal(notes, (await db.TrainingPlans.AsNoTracking().SingleAsync()).AiDescription);
+    }
+
+    [Fact]
     public async Task MismatchedPlanOwnerIsNeverReadIntoGeneration()
     {
         using var conn = new SqliteConnection("Data Source=:memory:");

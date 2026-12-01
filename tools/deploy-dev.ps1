@@ -41,8 +41,9 @@ function Test-Site([string]$BaseUrl) {
         $title = [Net.WebUtility]::HtmlDecode(([regex]::Match($html, '<title>(.*?)</title>', 'Singleline')).Groups[1].Value).Trim()
         $callback = [uri]::EscapeDataString("$BaseUrl/strava/callback")
         $rows = foreach ($check in @(
-                @{ Path = '/'; Status = 200; Ok = { $title -match '^(Today|Ma) — TrainerApp$' }; Detail = { $title } }
+                @{ Path = '/'; Status = 200; Ok = { $title -match '^(Training calendar|Edzésnaptár) — TrainerApp$' -and $html.Contains('setup-checklist') }; Detail = { $title } }
                 @{ Path = '/goals'; Status = 200 }
+                @{ Path = '/goals/method'; Status = 200 }
                 @{ Path = '/plan'; Status = 200 }
                 @{ Path = '/activities'; Status = 200 }
                 @{ Path = '/account'; Status = 302 }

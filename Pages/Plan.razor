@@ -1,7 +1,11 @@
+@page "/"
 @page "/plan"
 @inherits DiaryPageBase
 @using System.Globalization
 @inject NavigationManager Nav
+@inject ILogger<Plan> Log
+@inject TrainingPlanGenerator Planner
+@inject StravaHistoryService History
 
 <PageTitle>@T("Training calendar", "Edzésnaptár") — TrainerApp</PageTitle>
 
@@ -10,10 +14,16 @@
         <h1>@T("Training calendar", "Edzésnaptár")</h1>
         @if (plans.Count>0){<a class="diary-link" href="@($"{new Uri(Nav.Uri).PathAndQuery}#season")">@T("Season & coaching notes","Teljes időszak és edzői magyarázat") ↓</a>}
     </header>
+    @if (Session.IsLoggedIn && Connected == "1") { <ConnectionReceipt /> }
     @if (!Session.IsLoggedIn)
     {
-        <p>@T("Sign in to see your training week.", "Jelentkezz be az edzésheted megtekintéséhez!")</p>
-        <a class="diary-link" href="/">@T("Go to sign-in", "Tovább a bejelentkezéshez")</a>
+        @if (LoginError != null)
+        {
+            <p class="diary-error" role="alert">@(LoginError == "rate_limited"
+                ? T("Sign-in is temporarily unavailable. Please try again later.", "A bejelentkezés átmenetileg nem érhető el. Próbáld újra később!")
+                : T("Sign-in didn't finish. Please reconnect.", "A bejelentkezés nem fejeződött be. Csatlakozz újra!"))</p>
+        }
+        <CalendarChecklist Setup="setup" />
     }
     else if (!ready && !loadError)
     {
@@ -26,12 +36,7 @@
     }
     else if (plans.Count == 0)
     {
-        <section class="diary-intro">
-            <h2>@T("Your first week starts with a goal", "Az első heted egy céllal kezdődik")</h2>
-            <p class="diary-lead">@T("Choose a running or cycling event and enter your recent training in that sport. Once you generate a plan, your sessions will appear here.",
-                "Válassz futó- vagy kerékpáros versenyt, és add meg az adott sportágban végzett edzéseidet! A terv elkészítése után itt láthatod az edzéseket.")</p>
-            <a class="diary-button" href="/goals">@T("Set up a race goal", "Versenycél megadása")</a>
-        </section>
+        <CalendarChecklist Setup="setup" SignedIn="true" />
     }
     else
     {
@@ -196,7 +201,18 @@
                     <div class="coach-readout">
                         <div><h3>@T("Why this method?", "Miért ez a módszer?")</h3>
                             <p>@(explanation.LocalRationale ?? explanation.LegacyText ?? T("No method note was saved.","Ehhez a tervhez nincs mentett módszertani jegyzet."))</p></div>
-                        <div><h3>@T("AI coach", "AI-edzői magyarázat")</h3><p>@CoachText(explanation)</p></div>
+                        <section class="coach-analysis"><h3>@T("AI coach: where you stand and why this plan fits", "AI-edző: hol tartasz, és miért így épül fel a terved?")</h3>
+                            @if (explanation.AsOf is { } asOf) { <small>@T("Assessment as of", "Az értékelés dátuma"): <time datetime="@asOf.ToString("yyyy-MM-dd")">@asOf.ToString("d",Culture)</time></small> }
+                            @foreach (var paragraph in CoachText(explanation).Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+                            { <p>@paragraph</p> }
+                            @if (p.Active && p.End >= DateTime.Today && Planner.CoachAvailable)
+                            {
+                                <button type="button" class="diary-button secondary" disabled="@(busy || editing != null)" @onclick="() => RefreshCoach(p)">
+                                    @(refreshingId == p.Id ? T("Preparing assessment…","Értékelés készítése…") : T("Request a current AI assessment","Aktuális AI-értékelést kérek"))</button>
+                                <small>@T("Uses your Strava summary and saved diary. No workouts change.", "A Strava-összesítésed és a mentett naplód alapján készül. Az edzések nem változnak.")</small>
+                            }
+                            @if (coachMessageId == p.Id) { <p role="status">@coachMessage</p> }
+                        </section>
                     </div>
                 </section>
             }
@@ -206,6 +222,9 @@
 
 @code {
     [SupplyParameterFromQuery(Name = "week")] public string? Week { get; set; }
+    [SupplyParameterFromQuery(Name = "error")] public string? LoginError { get; set; }
+    [SupplyParameterFromQuery(Name = "connected")] public string? Connected { get; set; }
+    private CalendarSetup setup = new(null, null, false);
     private sealed record PlanSummary(int Id, string Name, SportType SportType, DateTime Start, DateTime End,
         TrainingMethodology Method, string? Notes, int? Baseline, bool Active, string? Schedule, int Total, int Completed);
     private List<PlanSummary> plans = [];
@@ -216,6 +235,8 @@
     private int? selectedId, returnFocusTo;
     private bool ready, busy, loadError, focusEditor;
     private string? notice;
+    private string? coachMessage;
+    private int? refreshingId, coachMessageId;
     private Workout? editing;
     private int? editMinutes;
     private double? editKm;
@@ -224,8 +245,11 @@
     private ElementReference weekHeading;
     private readonly Dictionary<int, ElementReference> editButtons = [];
 
-    protected override Task OnInitializedAsync()
+    private string? loadedWeek;
+    protected override Task OnParametersSetAsync()
     {
+        if (ready && Week == loadedWeek) return Task.CompletedTask;
+        loadedWeek = Week;
         var date = DateTime.TryParseExact(Week, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var value)
                    && value.Year is > 2 and < 9998 ? value : DateTime.Today;
         return LoadWeekAsync(Monday(date));
@@ -247,6 +271,12 @@
                     p.Workouts.Count(w => w.WorkoutType != WorkoutType.Rest),
                     p.Workouts.Count(w => w.IsCompleted && w.WorkoutType != WorkoutType.Rest)))
                 .ToListAsync();
+            if (summaries.Count == 0)
+            {
+                var today = DateTime.Today;
+                var pending = await db.Goals.AsNoTracking().Where(g => g.UserId == athleteId && g.IsActive && g.EventDate > today).ToListAsync();
+                setup = CalendarSetup.From(pending, today);
+            }
             var end = start.AddDays(7);
             weekWorkouts = await OwnedWorkouts(db, athleteId).AsNoTracking()
                 .Where(w => w.ScheduledDate >= start && w.ScheduledDate < end)
@@ -262,7 +292,7 @@
             loadError = false;
             ready = true;
         }
-        catch (Exception) { loadError = true; }
+        catch (Exception ex) { Log.LogError(ex, "Could not load the training calendar"); loadError = true; }
         finally { busy = false; }
     }
 
@@ -289,10 +319,32 @@
     private string CrossName(CrossSport s)=>CrossTrainingPatterns.Name(s,L.CurrentLanguage=="hu");
     private string CoachText(PlanExplanation e)=>e.Status switch {
         CoachNoteStatus.Available => e.CoachNote!,
-        CoachNoteStatus.NotRequested => T("Not requested for this plan. Select AI notes in the strategy step.", "Ehhez a tervhez nem kértél AI-magyarázatot. A tervezés Stratégia lépésében jelölheted be."),
+        CoachNoteStatus.NotRequested when !Planner.CoachAvailable => T("There is no saved AI assessment, and AI is unavailable in this environment.", "Nincs mentett AI-értékelés. Ebben a környezetben az AI jelenleg nem elérhető."),
+        CoachNoteStatus.NotRequested => T("No AI assessment was requested when this plan was saved.", "A terv mentésekor nem készült AI-értékelés."),
         CoachNoteStatus.Legacy => T("Older plan: a separate AI explanation was not recorded.", "Korábbi terv: az AI magyarázatát nem mentettük külön."),
         CoachNoteStatus.Unconfigured => T("AI notes are unavailable in this environment.", "Az AI-magyarázat ebben a környezetben nem elérhető."),
         _=>T("AI notes were unavailable when this plan was saved. The calendar uses the selected method.", "Mentéskor nem volt elérhető az AI-magyarázat. A naptár a választott módszer szerint készült.") };
+    private async Task RefreshCoach(PlanSummary plan)
+    {
+        if (busy || Session.Login is not { Active: true } login) return;
+        busy=true; refreshingId=coachMessageId=plan.Id; coachMessage=null;
+        try
+        {
+            var history=await History.GetAsync(login.Ended);
+            var notes=await Planner.RefreshExplanationAsync(login.UserId,plan.Id,L.CurrentLanguage=="hu",history,login.Ended);
+            var index=plans.FindIndex(p=>p.Id==plan.Id);
+            if(index>=0) plans[index]=plans[index] with { Notes=notes };
+            coachMessage=T("Assessment updated.", "Az értékelés frissült.");
+        }
+        catch (PlanInputException ex) { coachMessage=ex.Message; }
+        catch (OperationCanceledException) when (login.Ended.IsCancellationRequested) { coachMessage=L["PleaseConnect"]; }
+        catch (Exception ex) when (ex is HttpRequestException or StravaException or OperationCanceledException or System.Data.Common.DbException or System.Text.Json.JsonException)
+        {
+            Log.LogWarning(ex, "Could not refresh the calendar explanation");
+            coachMessage=T("Couldn't refresh the assessment. Try again later; your plan is unchanged.", "Az értékelést most nem sikerült frissíteni. Próbáld újra később; a terved nem változott.");
+        }
+        finally { refreshingId=null; busy=false; }
+    }
     private string CompletionLabel(Workout w) => w.IsCompleted ? T("Undo completion", "Teljesítés visszavonása") : T("Complete", "Teljesítés");
     private static bool NeedsDuration(Workout w) => w.WorkoutType is not (WorkoutType.Rest or WorkoutType.Race);
 

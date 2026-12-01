@@ -11,9 +11,11 @@
     <link rel="stylesheet" href="/css/site.css" />
 </head>
 <body>
+    <div class="account-menu">
+        <component type="typeof(TrainerApp.Shared.AppMenuLinks)" render-mode="Static" param-Hu="Model.Hu" param-SignedIn="true" />
+    </div>
     <main class="container py-4">
-        <a href="/">← @Model.T("Today", "Ma")</a>
-        <h1 class="mt-4">@Model.T("Account", "Fiók")</h1>
+        <h1>@Model.T("Account", "Fiók")</h1>
         <p>@Model.T("Signed in with Strava", "Stravával bejelentkezve")@(!string.IsNullOrEmpty(Model.Name) ? $" · {Model.Name}" : "")</p>
         <p>@Model.T("Signing out or switching accounts keeps your diary and does not revoke Strava access. To choose another athlete, you may need to sign out on strava.com first.",
             "A kijelentkezés és a fiókváltás megtartja a naplódat és a Strava-kapcsolatot. Másik sportoló választásához szükség lehet kijelentkezésre a strava.com oldalon is.")</p>

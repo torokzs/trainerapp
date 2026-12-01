@@ -159,7 +159,7 @@ app.MapGet("/set-language/{lang}", (string lang, HttpContext ctx) =>
     if (lang is "en" or "hu")
         ctx.Response.Cookies.Append("Lang", lang, BrowserCookie(ctx, TimeSpan.FromDays(365)));
     var path = ctx.Request.Query["returnUrl"].ToString();
-    return Results.LocalRedirect(path is "/goals" or "/activities" or "/plan" or "/account" ? path : "/");
+    return Results.LocalRedirect(path is "/goals" or "/goals/race" or "/goals/history" or "/goals/schedule" or "/goals/method" or "/activities" or "/plan" or "/account" ? path : "/");
 });
 
 app.MapRazorPages();

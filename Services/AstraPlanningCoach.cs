@@ -13,16 +13,19 @@ public sealed class AstraPlanningCoach(HttpClient http, IOptions<AzureOpenAISett
 
     internal async Task<(CoachNoteStatus Status, string? Note)> ExplainAsync(Goal goal, IReadOnlyList<Goal> selected,
         SchedulePreferences prefs, TrainingMethodology method, DateTime today, bool hu,
-        IEnumerable<Workout> eventCalendar, IEnumerable<Workout> jointCalendar, StravaHistory? strava = null, DateTime? blockEnd = null)
+        IEnumerable<Workout> eventCalendar, IEnumerable<Workout> jointCalendar, StravaHistory? strava = null, DateTime? blockEnd = null,
+        DateTime? calendarStart = null, CancellationToken ct = default)
     {
         if (!IsConfigured) return (CoachNoteStatus.Unconfigured, null);
-        var firstMonday = RaceCalendar.Monday(today);
+        var from = calendarStart?.Date ?? today;
+        var firstMonday = RaceCalendar.Monday(from);
         var end = blockEnd ?? goal.EventDate.Date;
-        var rows = eventCalendar.Where(w => w.ScheduledDate >= today && w.ScheduledDate <= end)
+        var rows = eventCalendar.Where(w => w.ScheduledDate >= from && w.ScheduledDate <= end)
             .OrderBy(w => w.ScheduledDate).ToLookup(w => RaceCalendar.Monday(w.ScheduledDate));
-        var jointWeeks = jointCalendar.Where(w => w.ScheduledDate >= today && w.ScheduledDate <= end)
+        var jointWeeks = jointCalendar.Where(w => w.ScheduledDate >= from && w.ScheduledDate <= end)
             .ToLookup(w => RaceCalendar.Monday(w.ScheduledDate));
         var weekCount = (RaceCalendar.Monday(end) - firstMonday).Days / 7 + 1;
+        var past = rows.SelectMany(w => w).Where(w => w.ScheduledDate.Date < today && w.WorkoutType is not (WorkoutType.Rest or WorkoutType.Race)).ToList();
         // An allowlist, not entity serialization: even manual workouts may contain identifying free text.
         var history = selected.GroupBy(g => g.SportType).Select(group =>
         {
@@ -48,11 +51,14 @@ public sealed class AstraPlanningCoach(HttpClient http, IOptions<AzureOpenAISett
                 new { dayMondayIsOne = s.Day + 1, sport = s.Sport.ToString(), minutes = s.Minutes, selfRatedEffort = s.Effort }),
             selectedMethod = method.ToString(),
             openingBlockOnly = blockEnd.HasValue,
+            diaryProgress = new { currentWeek = (RaceCalendar.Monday(today) - firstMonday).Days / 7 + 1,
+                scheduledTrainingSessionsBeforeToday = past.Count, markedCompleteBeforeToday = past.Count(w => w.IsCompleted) },
             scheduledWeeksForThisEvent = Enumerable.Range(0, weekCount).Select(n =>
             {
                 var week = firstMonday.AddDays(n * 7);
                 var sessions = rows[week];
-                return new { week = n + 1, partialForThisEvent = week < today || week.AddDays(6) > end,
+                return new { week = n + 1, partialForThisEvent = week < from || week.AddDays(6) > end,
+                    trainingMinutesForThisEvent = sessions.Where(w => w.WorkoutType is not (WorkoutType.Rest or WorkoutType.Race)).Sum(w => w.TargetDurationMinutes),
                     jointCalendarBySport = jointWeeks[week].GroupBy(w => w.SportType).Select(group => new {
                         sport = group.Key.ToString(),
                         trainingMinutesExcludingRaces = group.Where(w => w.WorkoutType is not (WorkoutType.Rest or WorkoutType.Race)).Sum(w => w.TargetDurationMinutes),
@@ -62,23 +68,28 @@ public sealed class AstraPlanningCoach(HttpClient http, IOptions<AzureOpenAISett
             })
         };
         var instruction = $"""
-            Write a short coach note in {(hu ? "Hungarian" : "English")} (plain text, two or three short paragraphs).
-            Explain this athlete's selected method for their event and one personal benefit and tradeoff.
+            Write directly to the athlete in {(hu ? "Hungarian" : "English")}. Give a detailed but readable explanation in four distinct
+            plain-text paragraphs, separated by blank lines, about 220–350 words total. No markdown, generic encouragement or diagnosis.
+            First: where you stand now. Distinguish the athlete-confirmed starting base from recent Strava evidence and diaryProgress.
+            State the current plan week and what is marked complete when relevant. Unmarked sessions are not proof of inactivity.
+            Second: explain the selected method, the goal it serves for this athlete and one real benefit and tradeoff.
             Contrast their confirmed sport-specific baseline with their shared future weekly time limit; a limit is not a training target.
             When stravaHistoryLast90Days is present, it is aggregated from the athlete's own Strava activities (weeksAgo 0 is the
-            current, partial week). Compare its last-four-week minutes per week and longest session with week 1 and the
-            highest-load week of this calendar, and state roughly how much load must change (in percent).
+            current, partial week). Compare recent sport-specific weekly minutes and the longest effort to comparable scheduled
+            weeks. Do not present an incomplete week's total as a full week or calculate a percentage from a missing or zero baseline.
             Use its sport mix and intensity split; account for recurring other training such as Pilates or basketball by its
             intensity: easy sessions support recovery and mobility, hard ones add fatigue and need space around key sessions.
             Where more than one sport is reported, distinguish their usual split from the actual planned minutes by sport.
             When confirmed other training occurs, explain its time and recovery implications using its effort rating;
             those separate reservations are not running/cycling minutes.
-            Explain the progression using two actual numbered weeks and their scheduled minutes or key sessions, if present.
+            Third: explain how load changes in at least two actual numbered weeks, citing trainingMinutesForThisEvent or a key
+            session. Separate full weeks from partial weeks; explain the peak, recovery or taper only if they exist in these weeks.
+            Fourth: relate the next scheduled key session and its surrounding easier days to the athlete's goal and known constraints.
             A partial or empty week is not proof of inadequate training. Race duration may be unknown and is excluded from training totals.
             Describe only the supplied calendar for this event. Do not prescribe or alter sessions, infer measurements, or promise outcomes.
             When openingBlockOnly is true this is only an introductory block, not preparation through race day. Do not suggest race readiness.
             """;
-        return await CompleteAsync(instruction, JsonSerializer.Serialize(profile), CancellationToken.None);
+        return await CompleteAsync(instruction, JsonSerializer.Serialize(profile), ct);
     }
 
     // Statistical summaries only: no names, ids, dates, routes, coordinates or heart-rate values.
