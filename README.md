@@ -36,6 +36,19 @@ dotnet test tests/TrainerApp.Tests.csproj
 
 The optional coach uses the verified `gpt-6.2-astra` deployment on `ta-ai-api52kum` with `reasoning_effort: medium`. Set `AzureOpenAI:Endpoint` to that resource and `AzureOpenAI:ApiKey` using user secrets or Key Vault; `AzureOpenAI:PlanningDeploymentName` defaults to `gpt-6.2-astra`. The old router `DeploymentName` is ignored; the app never silently changes models. No Foundry configuration is needed for local planning. Do not redeploy Bicep to select the already provisioned coach.
 
+## Gift layer
+
+An optional, purely decorative layer for chosen athletes: rising hearts, a Mikulás hat and snowflakes from mid-November to Epiphany, a welcome card and rotating Hungarian love notes. It never changes plans or data, never intercepts taps, rests under `prefers-reduced-motion`, and the athlete can switch it off (or back on) on the Account page. Strava does not share e-mail addresses, so recipients are chosen by app settings, which must never be committed because this repository is public:
+
+| Setting | Meaning |
+|---|---|
+| `Gift__ClaimCode` | At least 12 random characters. Opening `/ajandek/<code>` switches the layer on for whoever signs in; before sign-in it shows a teaser and completes the claim after Strava. Any other code redirects home. |
+| `Gift__StravaAthleteIds` | Optional comma-separated Strava athlete IDs that get the layer without the link. |
+| `Gift__Name` | Name used in the messages; defaults to the Strava first name. |
+| `Gift__From` | Signature; defaults to "a Te Mikulásod". |
+
+Apply them with `./tools/deploy-dev.ps1 -AppSetting 'Gift__Name=<name>', 'Gift__ClaimCode=<code>'`. Telemetry records `GiftShown`, `GiftClaimed`, `GiftToggled`, `GiftWelcomeAccepted` and `GiftNextMessage`.
+
 ## Deploy to the dev App Service
 
 `tools/deploy-dev.ps1` ships the committed code to the existing `ta-dev-api52kum` app in `rg-trainerapp-dev` without redeploying the Bicep template. It needs PowerShell 7.4+, Azure CLI, the .NET 9 SDK and a clean working tree.
@@ -45,7 +58,7 @@ The optional coach uses the verified `gpt-6.2-astra` deployment on `ta-ai-api52k
 ./tools/deploy-dev.ps1 -SmokeTestOnly
 ```
 
-It runs the tests, publishes a Release build and signs in with a throwaway Azure CLI profile that is signed out and deleted afterwards. It stops unless the database lives under `/home` outside `wwwroot`, copies it through Kudu to `<database>.bak-<timestamp>` next to it, zip-deploys, then checks the public pages and the Strava redirect. The restart signs everyone out. The backup holds the same personal and legacy Strava data as the database: keep it restricted, delete it when it is no longer needed and include it in the [legacy data review](docs/strava-retention.md). `-SkipBackup` deploys without a copy.
+It runs the tests, publishes a Release build and signs in with a throwaway Azure CLI profile that is signed out and deleted afterwards. It stops unless the database lives under `/home` outside `wwwroot`, copies it through Kudu to `<database>.bak-<timestamp>` next to it, zip-deploys, then checks the public pages and the Strava redirect. The restart signs everyone out. The backup holds the same personal and legacy Strava data as the database: keep it restricted, delete it when it is no longer needed and include it in the [legacy data review](docs/strava-retention.md). `-SkipBackup` deploys without a copy. `-AppSetting NAME=value, ...` sets app settings in the same sign-in, before the package, without printing their values.
 
 ## Foundry comparison
 

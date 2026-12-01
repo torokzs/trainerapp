@@ -1,0 +1,70 @@
+@implements IDisposable
+@inject GiftService Gifts
+@inject AppTelemetry Telemetry
+
+@if (State is { Enabled: true } gift)
+{
+    @if (!gift.Welcomed && !accepted)
+    {
+        <section class="gift-welcome" aria-labelledby="gift-welcome-title">
+            <img class="gift-welcome-art" src="/art/gift/heart-hat.svg" alt="" width="132" height="120" />
+            <div class="gift-welcome-text">
+                <h2 id="gift-welcome-title">@(Winter ? $"Boldog Mikulást, {gift.Name}!" : $"{gift.Name}, ez a tiéd!")</h2>
+                <p>Ezt az edzőt neked készítettem, hogy a célodig vezető út minden hete örömteli legyen. Az app megtervezi az edzéseidet, én pedig minden kilométernél szurkolok neked: itt, a szívecskék között, és a célvonalnál is.</p>
+                <p class="gift-signature">Szeretlek. <span>– @gift.From</span></p>
+                <div class="gift-welcome-actions">
+                    <button type="button" class="btn gift-accept" @onclick="AcceptAsync">Köszönöm, kezdjük!</button>
+                    <small>A szívecskéket a Fiók oldalon bármikor kikapcsolhatod. Az edzéstervedet nem érintik.</small>
+                </div>
+            </div>
+        </section>
+    }
+    else if (messages.Count > 0)
+    {
+        <aside class="gift-note" aria-label="Üzenet neked">
+            <img src="/art/gift/heart-hat.svg" alt="" width="36" height="33" />
+            <p @key="index">@messages[index % messages.Count]</p>
+            <button type="button" class="gift-next" @onclick="Next" aria-label="Még egy üzenet" title="Még egy üzenet">
+                <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M12 21.2S3.4 16 1.6 10.5C.4 6.8 2.8 3.4 6.4 3.4c2.4 0 4.3 1.4 5.6 3.3 1.3-1.9 3.2-3.3 5.6-3.3 3.6 0 6 3.4 4.8 7.1C20.6 16 12 21.2 12 21.2z"/></svg>
+            </button>
+        </aside>
+    }
+}
+
+@code {
+    [Parameter] public GiftState? State { get; set; }
+    [Parameter] public int UserId { get; set; }
+    [Parameter] public bool Winter { get; set; }
+
+    private static readonly TimeSpan Rotation = TimeSpan.FromSeconds(20);
+    private IReadOnlyList<string> messages = [];
+    private int index;
+    private bool accepted;
+    private Timer? timer;
+
+    protected override void OnParametersSet() =>
+        messages = State is { } gift ? GiftContent.Messages(GiftContent.Today(DateTime.UtcNow), gift.Name) : [];
+
+    // Started only in the live circuit, never during prerendering.
+    protected override void OnAfterRender(bool firstRender)
+    {
+        if (firstRender) timer = new Timer(_ => InvokeAsync(() => { index++; StateHasChanged(); }), null, Rotation, Rotation);
+    }
+
+    private void Next()
+    {
+        index++;
+        timer?.Change(Rotation, Rotation);
+        Telemetry.Event("GiftNextMessage");
+    }
+
+    private async Task AcceptAsync()
+    {
+        accepted = true;
+        Telemetry.Event("GiftWelcomeAccepted");
+        try { await Gifts.MarkWelcomedAsync(UserId); }
+        catch (Exception e) { Telemetry.Exception(e, "GiftWelcome"); }
+    }
+
+    public void Dispose() => timer?.Dispose();
+}

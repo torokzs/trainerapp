@@ -52,6 +52,7 @@ builder.Services.AddScoped<StravaHistoryService>();
 builder.Services.AddScoped<TrainingPlanGenerator>();
 builder.Services.AddScoped<UserSessionService>();
 builder.Services.AddScoped<LocalizationService>();
+builder.Services.AddGifts(builder.Configuration);
 
 var app = builder.Build();
 using (var scope = app.Services.CreateScope())
@@ -82,6 +83,8 @@ using (var scope = app.Services.CreateScope())
         ("Goals", "StretchTime", "TEXT NULL"),
         ("TrainingPlans", "ManualBaseline", "INTEGER NOT NULL DEFAULT 0"),
         ("TrainingPlans", "NeedsRebuild", "INTEGER NOT NULL DEFAULT 0"),
+        ("Users", "GiftMode", "INTEGER NOT NULL DEFAULT 0"),
+        ("Users", "GiftWelcomedAt", "TEXT NULL"),
     })
     {
         cmd.CommandText = $"SELECT COUNT(*) FROM pragma_table_info('{table}') WHERE name = '{column}' COLLATE NOCASE";
@@ -137,7 +140,7 @@ app.MapGet("/strava/login", (HttpContext ctx, StravaService strava) =>
     return Results.Redirect(strava.GetAuthorizationUrl(state));
 });
 
-app.MapGet("/strava/callback", async (HttpContext ctx, StravaService strava, StravaLogins logins, AppTelemetry telemetry) =>
+app.MapGet("/strava/callback", async (HttpContext ctx, StravaService strava, StravaLogins logins, AppTelemetry telemetry, GiftService gifts) =>
 {
     var state = ctx.Request.Query["state"].ToString();
     if (state.Length != 64 || !ctx.Request.Cookies.TryGetValue(stateCookieName, out var savedState) || savedState != state)
@@ -158,6 +161,23 @@ app.MapGet("/strava/callback", async (HttpContext ctx, StravaService strava, Str
         logins.End(ctx.User);
         await ctx.SignInAsync(login.Principal(), new AuthenticationProperties { IsPersistent = true, ExpiresUtc = login.ExpiresAt });
         telemetry.EventFor(login.UserId, "StravaConnected");
+        var giftCookie = GiftService.ClaimCookieName(app.Environment.IsDevelopment());
+        if (ctx.Request.Cookies.TryGetValue(giftCookie, out var giftCode))
+        {
+            ctx.Response.Cookies.Delete(giftCookie, GiftService.ClaimCookieOptions(ctx, app.Environment.IsDevelopment(), TimeSpan.Zero));
+            if (gifts.IsClaimCode(giftCode))
+            {
+                try
+                {
+                    await gifts.ClaimAsync(login.UserId, ctx.RequestAborted);
+                    telemetry.EventFor(login.UserId, "GiftClaimed", ("via", "strava"));
+                }
+                catch (Exception e) when (e is not OperationCanceledException)
+                {
+                    telemetry.Exception(e, "GiftClaim");
+                }
+            }
+        }
         return Results.LocalRedirect("/?connected=1");
     }
     catch (StravaException e)

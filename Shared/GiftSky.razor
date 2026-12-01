@@ -1,0 +1,31 @@
+@* Decorative only: hidden from assistive technology and never intercepts a tap or click. *@
+<div class="gift-sky @(Winter ? "is-winter" : null)" aria-hidden="true">
+    <svg width="0" height="0" class="gift-defs">
+        <symbol id="gift-heart" viewBox="0 0 24 24"><path d="M12 21.2S3.4 16 1.6 10.5C.4 6.8 2.8 3.4 6.4 3.4c2.4 0 4.3 1.4 5.6 3.3 1.3-1.9 3.2-3.3 5.6-3.3 3.6 0 6 3.4 4.8 7.1C20.6 16 12 21.2 12 21.2z"/></symbol>
+        <symbol id="gift-flake" viewBox="0 0 24 24"><path d="M12 2v20M3.3 7l17.4 10M3.3 17 20.7 7M9.5 3.5 12 6l2.5-2.5M9.5 20.5 12 18l2.5 2.5M3 10.2l3.4.9-.9 3.4M21 13.8l-3.4-.9.9-3.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    </svg>
+    @foreach (var p in Particles)
+    {
+        <svg class="gift-particle @p.Kind" style="@p.Style"><use href="#gift-@(p.Kind == "flake" ? "flake" : "heart")" /></svg>
+    }
+</div>
+
+@code {
+    [Parameter] public bool Winter { get; set; }
+
+    private sealed record Particle(string Kind, string Style);
+
+    private IEnumerable<Particle> Particles => Enumerable.Range(0, 18).Select(i =>
+    {
+        var flake = Winter && i % 4 == 3;
+        var kind = flake ? "flake" : (i % 3) switch { 0 => "heart rose", 1 => "heart coral", _ => "heart ruby" };
+        var x = (i * 37 + 7) % 96 + 2;
+        var y = (i * 53 + 11) % 86 + 6;
+        var size = flake ? 12 + i % 3 * 3 : 12 + (i * 7) % 15;
+        var duration = 14 + (i * 5) % 10;
+        var delay = -((i * 17) % 23);
+        var drift = (i % 2 == 0 ? 1 : -1) * (14 + (i * 3) % 22);
+        return new Particle(kind, FormattableString.Invariant(
+            $"--x:{x}%;--y:{y}%;--s:{size}px;--t:{duration}s;--d:{delay}s;--drift:{drift}px"));
+    });
+}

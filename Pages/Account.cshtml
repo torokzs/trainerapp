@@ -11,7 +11,11 @@
     <link rel="stylesheet" href="~/css/bootstrap/bootstrap.min.css" asp-append-version="true" />
     <link rel="stylesheet" href="~/css/site.css" asp-append-version="true" />
 </head>
-<body>
+<body class="@(Model.Gift is { Enabled: true } ? (Model.Winter ? "gift-on gift-winter" : "gift-on") : null)">
+    @if (Model.Gift is { Enabled: true })
+    {
+        <component type="typeof(TrainerApp.Shared.GiftSky)" render-mode="Static" param-Winter="Model.Winter" />
+    }
     <header class="masthead"><div class="masthead-inner standalone-menu">
         <component type="typeof(TrainerApp.Shared.BrandMark)" render-mode="Static" />
         <component type="typeof(TrainerApp.Shared.AppMenuLinks)" render-mode="Static" param-Hu="Model.Hu" param-SignedIn="true" />
@@ -26,8 +30,24 @@
             <form method="post" asp-page-handler="Logout"><button class="btn btn-outline-dark">@Model.T("Sign out", "Kijelentkezés")</button></form>
             <form method="post" asp-page-handler="Switch"><button class="btn btn-outline-dark">@Model.T("Switch account", "Fiókváltás")</button></form>
         </div>
-        </section><section class="settings-section sensitive">
-        <h2>@Model.T("Disconnect and delete", "Leválasztás és törlés")</h2>
+        </section>
+        @if (Model.Gift is { } gift)
+        {
+        <section class="settings-section gift-settings" id="gift">
+            <img src="~/art/gift/heart-hat.svg" alt="" width="64" height="58" />
+            <div>
+                <h2>@Model.T("Your Mikulás gift", "Mikulás-ajándék")</h2>
+                <p>@Model.T("Hearts, a winter mood and love notes on top of the app. Switched off, everything works exactly the same.",
+                    "Szívecskék, téli hangulat és szerelmes üzenetek az app felett. Kikapcsolva minden ugyanúgy működik.")</p>
+                <form method="post" asp-page-handler="Gift" class="gift-switch">
+                    <input type="hidden" name="enable" value="@(gift.Enabled ? "false" : "true")" />
+                    <span class="gift-status @(gift.Enabled ? "is-on" : null)">@(gift.Enabled ? Model.T("On", "Bekapcsolva") : Model.T("Off", "Kikapcsolva"))</span>
+                    <button class="btn @(gift.Enabled ? "btn-outline-dark" : "gift-accept")">@(gift.Enabled ? Model.T("Switch off", "Kikapcsolom") : Model.T("Switch back on", "Visszakapcsolom"))</button>
+                </form>
+            </div>
+        </section>
+        }
+        <section class="settings-section sensitive">        <h2>@Model.T("Disconnect and delete", "Leválasztás és törlés")</h2>
         <p>@Model.T("This revokes this athlete’s Strava authorization, signs out every TrainerApp session for this athlete, and permanently deletes their local account, goals, plans, workouts and any previously imported activities. Activities on Strava are not deleted.",
             "Ez visszavonja a sportoló Strava-engedélyét, minden eszközön kijelentkezteti a TrainerAppból, végleg törli a helyi fiókját, céljait, terveit, edzéseit és a korábban importált tevékenységeit. A Straván tárolt tevékenységek nem törlődnek.")</p>
         @if (Model.Error != null)

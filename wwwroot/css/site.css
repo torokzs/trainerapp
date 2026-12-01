@@ -867,3 +867,84 @@ details.plan-warnings summary { cursor: pointer; min-height: 44px; padding-block
 .page-failure { max-width: 36rem; margin: clamp(1rem, 6vh, 4rem) auto; padding: 1.5rem 1.6rem; background: var(--surface); border: 1px solid var(--diary-rule); border-left: .35rem solid var(--track); border-radius: var(--corner); }
 .page-failure h2 { font-size: 1.25rem; margin-bottom: .4rem; }
 .page-failure p { color: var(--diary-muted); }
+/* Gift layer: a purely decorative overlay for one chosen athlete; switching it off restores the plain app. */
+.gift-sky { position: fixed; inset: 0; z-index: 1; overflow: hidden; pointer-events: none; }
+.gift-defs { position: absolute; width: 0; height: 0; overflow: hidden; }
+.gift-particle { position: absolute; left: var(--x); top: 100%; width: var(--s); height: var(--s); fill: currentColor; opacity: 0; will-change: transform, opacity; animation: gift-rise var(--t) linear var(--d) infinite; }
+.gift-particle.rose { color: #e2445c; }
+.gift-particle.coral { color: var(--track); }
+.gift-particle.ruby { color: #c8102e; }
+.gift-particle.flake { color: #9fb7cc; animation-name: gift-fall; top: -2rem; }
+@keyframes gift-rise {
+    0% { transform: translate3d(0, 0, 0) rotate(-10deg); opacity: 0; }
+    12% { opacity: .42; }
+    50% { transform: translate3d(var(--drift), -55vh, 0) rotate(8deg); }
+    88% { opacity: .42; }
+    100% { transform: translate3d(0, calc(-100vh - 3rem), 0) rotate(-6deg); opacity: 0; }
+}
+@keyframes gift-fall {
+    0% { transform: translate3d(0, 0, 0) rotate(0); opacity: 0; }
+    12% { opacity: .7; }
+    50% { transform: translate3d(var(--drift), 55vh, 0) rotate(90deg); }
+    88% { opacity: .7; }
+    100% { transform: translate3d(0, calc(100vh + 3rem), 0) rotate(180deg); opacity: 0; }
+}
+.gift-winter .brand-mark { position: relative; }
+.gift-winter .brand-mark::before { content: ""; position: absolute; top: -13px; left: -5px; width: 30px; height: 23px; background: url("/art/gift/hat.svg") center / contain no-repeat; transform: rotate(-16deg); pointer-events: none; }
+
+.gift-note { position: relative; z-index: 2; display: flex; align-items: center; gap: .8rem; margin: .75rem 0 1.1rem; padding: .55rem .6rem .55rem .85rem; color: #5c1022; background: #fdecef; border: 1px solid #f3c4cd; border-radius: var(--corner); }
+.gift-note img { flex: none; width: 36px; height: auto; }
+.gift-note p { flex: 1; margin: 0; font-weight: 560; line-height: 1.4; text-wrap: pretty; animation: gift-fade .55s ease-out; }
+.gift-next { flex: none; display: inline-grid; place-items: center; width: 44px; height: 44px; color: #c8102e; background: white; border: 1px solid #f0b8c2; border-radius: 50%; transition: background-color .15s, transform .15s; }
+.gift-next:hover { background: #fff5f7; transform: scale(1.06); }
+.gift-next:active { transform: scale(.96); }
+.gift-next:focus-visible, .gift-accept:focus-visible { outline: 3px solid #c8102e; outline-offset: 2px; }
+@keyframes gift-fade { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
+
+.gift-accept { min-height: 44px; padding: .6rem 1.25rem; color: white; background: #9b1230; border: 0; border-radius: .65rem; font-weight: 700; }
+.gift-accept:hover, .gift-accept:focus { color: white; background: #7d1530; }
+.gift-welcome { position: relative; z-index: 2; display: grid; grid-template-columns: auto 1fr; gap: clamp(1rem, 3vw, 2.25rem); align-items: center; margin: 1rem 0 1.5rem; padding: clamp(1.25rem, 4vw, 2.5rem); color: white; background: #7d1530; border-radius: var(--corner); }
+.gift-welcome-art { width: clamp(88px, 13vw, 132px); height: auto; }
+.gift-welcome h2 { margin: 0 0 .55rem; color: white; font-size: clamp(1.6rem, 4vw, 2.4rem); font-weight: 780; letter-spacing: -.03em; text-wrap: balance; }
+.gift-welcome p { max-width: 62ch; color: #f8e4e8; line-height: 1.55; }
+.gift-signature { font-weight: 700; color: white !important; }
+.gift-signature span { font-weight: 500; color: #f3c4cd; }
+.gift-welcome-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1rem; margin-top: 1rem; }
+.gift-welcome-actions small { max-width: 34ch; color: #f1cfd6; }
+.gift-welcome .gift-accept { color: #7d1530; background: white; }
+.gift-welcome .gift-accept:hover, .gift-welcome .gift-accept:focus { color: #7d1530; background: #fdecef; }
+.gift-welcome .gift-accept:focus-visible { outline-color: white; }
+
+.gift-settings { display: flex; gap: 1.25rem; align-items: flex-start; background: #fff7f8; border-color: #f1c9d0; }
+.gift-settings img { flex: none; width: 64px; height: auto; }
+.gift-settings h2 { margin-top: 0; }
+.gift-switch { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; }
+.gift-status { padding: .25rem .75rem; color: var(--diary-muted); background: #eceae4; border-radius: 999px; font-size: .9rem; font-weight: 650; }
+.gift-status.is-on { color: #9b1230; background: #fdecef; }
+/* Content sits above the hearts so they drift through the gaps and never cover text. */
+.gift-on main, .gift-claim { position: relative; z-index: 2; }
+
+.gift-claim-page { min-height: 100vh; background: var(--diary-paper); }
+.gift-claim { max-width: 36rem; margin: clamp(2rem, 9vh, 5.5rem) auto 3rem; padding-inline: var(--inset); text-align: center; }
+.gift-claim img { width: clamp(124px, 32vw, 176px); height: auto; margin-bottom: 1.25rem; }
+.gift-claim h1 { margin-bottom: .8rem; color: #7d1530; font-size: clamp(1.85rem, 6vw, 2.8rem); font-weight: 800; letter-spacing: -.035em; line-height: 1.1; text-wrap: balance; }
+.gift-claim p { color: var(--diary-ink); font-size: 1.08rem; line-height: 1.55; text-wrap: pretty; }
+.gift-claim .gift-accept { min-height: 52px; margin: .6rem 0 1rem; padding: .8rem 1.7rem; font-size: 1.1rem; }
+.gift-claim .gift-claim-note { color: var(--diary-muted); font-size: .9rem; }
+
+@media (max-width: 40rem) {
+    .gift-particle:nth-of-type(n+12) { display: none; }
+    .gift-note { gap: .6rem; padding: .5rem .5rem .5rem .7rem; font-size: .95rem; }
+    .gift-note img { width: 30px; }
+    .gift-welcome { grid-template-columns: 1fr; }
+    .gift-welcome-art { width: 84px; }
+    .gift-welcome-actions .gift-accept { width: 100%; }
+    .gift-settings { flex-direction: column; gap: .75rem; }
+    .gift-settings img { width: 48px; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .gift-particle, .gift-particle.flake { top: var(--y); opacity: .22; animation: none; }
+    .gift-note p { animation: none; }
+    .gift-next { transition: none; }
+}
+@media print { .gift-sky { display: none; } }

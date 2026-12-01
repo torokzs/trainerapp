@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using TrainerApp.Services;
 
@@ -8,13 +9,35 @@ namespace TrainerApp.Pages;
 
 [Authorize]
 [ResponseCache(Location = ResponseCacheLocation.None, NoStore = true)]
-public sealed class AccountModel(StravaLogins logins, StravaService strava, StravaHistoryService history, AppTelemetry telemetry) : PageModel
+public sealed class AccountModel(StravaLogins logins, StravaService strava, StravaHistoryService history, AppTelemetry telemetry, GiftService gifts) : PageModel
 {
     public bool Hu => Request.Cookies["Lang"] == "hu";
     public string T(string en, string hu) => Hu ? hu : en;
     public string? Name => logins.Resolve(User)?.Name;
     public string? Error { get; private set; }
     [BindProperty] public bool ConfirmDelete { get; set; }
+    public GiftState? Gift { get; private set; }
+    public bool Winter { get; } = GiftContent.IsWinter(GiftContent.Today(DateTime.UtcNow));
+
+    public override async Task OnPageHandlerExecutionAsync(PageHandlerExecutingContext context, PageHandlerExecutionDelegate next)
+    {
+        if (logins.Resolve(User) is { } login)
+        {
+            try { Gift = await gifts.GetAsync(login.UserId, HttpContext.RequestAborted); }
+            catch (Exception e) { telemetry.Exception(e, "GiftLoad"); }
+        }
+        await next();
+    }
+
+    public async Task<IActionResult> OnPostGiftAsync(bool enable)
+    {
+        if (logins.Resolve(User) is { } login && Gift != null)
+        {
+            await gifts.SetEnabledAsync(login.UserId, enable, HttpContext.RequestAborted);
+            telemetry.EventFor(login.UserId, "GiftToggled", ("enabled", enable));
+        }
+        return LocalRedirect("/account#gift");
+    }
 
     public async Task<IActionResult> OnPostLogoutAsync() => await LeaveAsync("/", "SignedOut");
     public async Task<IActionResult> OnPostSwitchAsync() => await LeaveAsync("/strava/login", "AccountSwitched");

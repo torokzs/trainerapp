@@ -12,6 +12,9 @@ public class AppUser
     public DateTime TokenExpiresAt { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime LastSyncAt { get; set; }
+    /// <summary>Gift layer: 0 follows the configured recipient list, 1 is switched on, 2 is switched off.</summary>
+    public int GiftMode { get; set; }
+    public DateTime? GiftWelcomedAt { get; set; }
 
     public List<Activity> Activities { get; set; } = new();
     public List<Goal> Goals { get; set; } = new();

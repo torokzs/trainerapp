@@ -6,6 +6,7 @@
 @inject StravaLogins Logins
 @inject NavigationManager Navigation
 @inject AppTelemetry Telemetry
+@inject GiftService Gifts
 
 <PageTitle>TrainerApp</PageTitle>
 
@@ -15,7 +16,11 @@
 }
 else
 {
-    <div class="page">
+    <div class="@PageClass">
+        @if (GiftOn)
+        {
+            <GiftSky Winter="winter" />
+        }
         <NavMenu IsLoggedIn="@Session.IsLoggedIn" IsGenerating="@Session.IsGeneratingPlan">
                 <nav aria-label="@(Hu ? "Nyelv" : "Language")" class="language-switch">
                     <a href="@LanguageLink("en")" target="_top" lang="en" aria-current="@(Hu ? null : "true")">EN</a>
@@ -25,6 +30,10 @@ else
         <main id="main-content">
             <article class="content workspace" @key="Session.CurrentUserId">
                 <SectionOutlet SectionName="planning-navigation" />
+                @if (GiftOn)
+                {
+                    <GiftNote State="gift" UserId="Session.Login!.UserId" Winter="winter" />
+                }
                 @if (sessionEnded && !Session.IsLoggedIn)
                 {
                     <p class="alert alert-info" role="status">@(Hu ? "A munkameneted véget ért. A folytatáshoz kapcsolódj újra a Stravához." : "Your session ended. Reconnect with Strava to continue.")</p>
@@ -49,8 +58,13 @@ else
     private int revision;
     private CancellationTokenRegistration loginEnded;
     private bool Hu => L.CurrentLanguage == "hu";
+    private string PageClass => !GiftOn ? "page" : winter ? "page gift-on gift-winter" : "page gift-on";
     private TrackedErrorBoundary? boundary;
-    private bool pageTracked;
+    private bool pageTracked, giftTracked;
+    // The gift layer is an optional extra: if it cannot load, the app simply runs without it.
+    private GiftState? gift;
+    private readonly bool winter = GiftContent.IsWinter(GiftContent.Today(DateTime.UtcNow));
+    private bool GiftOn => gift is { Enabled: true } && Session.Login != null;
 
     protected override Task OnInitializedAsync()
     {
@@ -85,6 +99,13 @@ else
         var login = Logins.Resolve(principal);
         Session.Login = login;
         if (login != null) sessionEnded = false;
+        gift = null;
+        if (login != null)
+        {
+            try { gift = await Gifts.GetAsync(login.UserId); }
+            catch (Exception e) { Telemetry.Exception(e, "GiftLoad"); }
+            if (disposed || current != revision) return;
+        }
         if (login != null)
             loginEnded = login.Ended.Register(() => _ = InvokeAsync(() =>
             {
@@ -106,6 +127,11 @@ else
         pageTracked = true;
         Telemetry.PageView(new Uri(Navigation.Uri).AbsolutePath);
         if (Session.Login != null) Telemetry.Event("SessionStarted", ("language", L.CurrentLanguage));
+        if (GiftOn && !giftTracked)
+        {
+            giftTracked = true;
+            Telemetry.Event("GiftShown", ("welcomed", gift!.Welcomed), ("winter", winter));
+        }
     }
 
     private string LanguageLink(string language) =>

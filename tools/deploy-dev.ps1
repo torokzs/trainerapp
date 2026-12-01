@@ -6,9 +6,12 @@
     Runs the tests, publishes a Release build of the committed code, signs in with a temporary
     Azure CLI profile, copies the live SQLite database to a timestamped backup next to itself,
     zip-deploys the build and smoke-tests the site. The Bicep template is never deployed.
-    Everyone has to sign in with Strava again after the restart.
+    Everyone has to sign in with Strava again after the restart. -AppSetting NAME=value pairs are applied in the
+    same session, before the package, so personal settings never need to live in the repository.
 .EXAMPLE
     ./tools/deploy-dev.ps1 -Tenant <tenant-id> -Dotnet "$env:LOCALAPPDATA\trainerapp-sdk9\dotnet.exe"
+.EXAMPLE
+    ./tools/deploy-dev.ps1 -AppSetting 'Gift__Name=<name>', 'Gift__ClaimCode=<random code>'
 .EXAMPLE
     ./tools/deploy-dev.ps1 -SmokeTestOnly
 #>
@@ -20,6 +23,7 @@ param(
     [string]$Dotnet = 'dotnet',
     [switch]$UseDeviceCode,
     [switch]$SkipBackup,
+    [string[]]$AppSetting = @(),
     [switch]$SmokeTestOnly
 )
 $ErrorActionPreference = 'Stop'
@@ -61,6 +65,9 @@ function Test-Site([string]$BaseUrl) {
         Write-Host "Smoke test passed for $BaseUrl"
     } finally { $http.Dispose() }
 }
+
+$badSetting = $AppSetting | Where-Object { $_ -notmatch '^[A-Za-z][A-Za-z0-9_.-]*=.+' } | Select-Object -First 1
+if ($badSetting) { throw "Use -AppSetting NAME=value; '$($badSetting.Split('=')[0])' has no name or value." }
 
 if ($SmokeTestOnly) { Test-Site "https://$App.azurewebsites.net"; return }
 
@@ -116,6 +123,11 @@ try {
         Write-Warning "The backup holds the same personal and legacy Strava data as $db. Keep it restricted, delete it when it is no longer needed and include it in the docs/strava-retention.md review."
     }
 
+    if ($AppSetting) {
+        # Values are never echoed: the CLI would print every setting, secrets included.
+        az webapp config appsettings set @target --settings @AppSetting --output none
+        Write-Host "Applied app settings: $(($AppSetting | ForEach-Object { $_.Split('=')[0] }) -join ', ')"
+    }
     Write-Host "Deploying $commit to $App"
     az webapp deploy @target --src-path $zip --type zip --output none
     Test-Site "https://$($site.host)"
