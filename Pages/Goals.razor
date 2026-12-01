@@ -198,16 +198,43 @@ else
             }
             else
             {
-            @if(strava!=null){<details class="history-disclosure"><summary>@T($"Strava · {strava.Activities} activities analysed", $"Strava · {strava.Activities} feldolgozott edzés")</summary><StravaHistoryPanel History="strava" Sport="form.SportType" /></details>}
-            var known = strava?.For(form.SportType) is { Recent: true } k ? k : null;
-            <fieldset disabled="@busy">
-                <legend>@(form.SportType==SportType.Run ? T("Your running base","A futóalapod") : T("Your cycling base","A kerékpáros alapod"))</legend>
-                <p>@T("Four values are required: they set the first week of the plan, so it continues from what you already do. The distance is optional.", "Négy érték kötelező: ezekből indul a terv első hete, hogy onnan folytasd, ahol most tartasz. A táv opcionális.")</p>
-                @if (prefillSport==form.SportType)
+            var known = KnownBase;
+            if (!stravaLoading && MissingBase) correcting = true;
+            <StartingPoint History="strava" Goal="form" GoalTime="ParseTime(satisfiedText, form)" Best="RecentBest">
+                @if (known != null)
                 {
-                    <p class="prefill-badge"><b>@T("Prefilled from Strava", "Strava alapján kitöltve")</b><span>@T("Average of your last 4 weeks. Change anything that wasn't typical (illness, holiday, a one-off race).", "Az utolsó 4 heted átlaga. Írd át, ha nem volt jellemző időszak (betegség, szabadság, egy kiugró verseny).")</span></p>
+                <div class="start-base">
+                    <div class="start-base-title">
+                        <h4>@T("The plan's first week starts from", "A terv első hete ebből indul")</h4>
+                        <small>@(prefillSport==form.SportType ? T("Taken from Strava automatically: nothing to fill in.", "Automatikusan a Stravából: nem kell kitöltened semmit.") : T("Your saved starting values.", "A mentett kiinduló értékeid."))</small>
+                    </div>
+                    <dl>
+                        <div><dt>@(form.SportType==SportType.Run ? T("Running a week","Futás hetente") : T("Cycling a week","Kerékpár hetente"))</dt><dd>@(form.WeeklyMinutes?.ToString() ?? "—") <small>@T("min","perc")</small></dd></div>
+                        <div><dt>@T("Sessions","Alkalom")</dt><dd>@(form.UsualSessions?.ToString() ?? "—") <small>@T("a week","hetente")</small></dd></div>
+                        <div><dt>@T("Longest lately","Leghosszabb mostanában")</dt><dd>@(form.LongestMinutes?.ToString() ?? "—") <small>@T("min","perc")@(form.LongestKm is double lk ? $" · {Km(lk)} km" : "")</small></dd></div>
+                        <div><dt>@T("Regular for","Rendszeresen")</dt><dd>@(form.BaseWeeks?.ToString() ?? "—") <small>@T("weeks","hete")</small></dd></div>
+                    </dl>
+                    @if (StravaDiffers)
+                    {
+                        <button type="button" class="row-button" @onclick="UseStrava">↺ @T("Use the Strava values","Strava-értékek visszaállítása")</button>
+                    }
+                </div>
                 }
-                else if (known == null && !stravaLoading)
+            </StartingPoint>
+            <details class="base-correction @(known==null ? "manual" : "")" open="@(known==null || correcting)">
+            <summary>@if (known==null)
+                {
+                    <b>@(form.SportType==SportType.Run ? T("Your running base","A futóalapod") : T("Your cycling base","A kerékpáros alapod"))</b>
+                    <small>@T("Four values are required: they set the first week of the plan.", "Négy érték kötelező: ezekből indul a terv első hete.")</small>
+                }
+                else
+                {
+                    <b>✏️ @T("Correct the starting values","Kiinduló értékek javítása")</b>
+                    <small>@T("Only if the last 4 weeks weren't typical (illness, holiday, a one-off race).", "Csak ha az utolsó 4 hét nem volt jellemző (betegség, szabadság, egy kiugró verseny).")</small>
+                }</summary>
+            <fieldset disabled="@busy">
+                <legend class="visually-hidden">@(form.SportType==SportType.Run ? T("Your running base","A futóalapod") : T("Your cycling base","A kerékpáros alapod"))</legend>
+                @if (known == null && !stravaLoading)
                 {
                     <p class="prefill-badge"><span>@T("No recent sessions in this sport on Strava: think of a typical week, not your best one.", "A Stravában nincs friss edzés ebben a sportágban: egy jellemző hetedre gondolj, ne a legerősebbre.")</span></p>
                 }
@@ -236,6 +263,7 @@ else
                 }
                 <label>@T("Distance of that session (km, optional)","Ugyanennek az edzésnek a távja (km, nem kötelező)") <InputNumber class="form-control" @bind-Value="form.LongestKm" min="0.1" max="1000" step="any" /></label>
             </fieldset>
+            </details>
             }
             <div class="wizard-actions">
                 @if (step==2) { <button type="button" class="diary-button secondary" @onclick="() => MoveTo(1)">@L["Previous"]</button> }
@@ -561,6 +589,22 @@ else
         if(value is int v && current!=v){ <span class="strava-hint">Strava: @v @unit</span> }
     };
     static int SessionsOf(DisciplineHistory d) => Math.Clamp((int)Math.Round(d.SessionsPerWeek), 1, 14);
+    // Sticky: once the correction panel opens it stays open while the user types, until the step is re-entered.
+    bool correcting;
+    DisciplineHistory? KnownBase => form!=null && strava?.For(form.SportType) is { Recent: true } d ? d : null;
+    bool MissingBase => form is { } f && (f.WeeklyMinutes==null || f.UsualSessions==null || f.LongestMinutes==null || f.BaseWeeks==null);
+    bool StravaDiffers => form!=null && KnownBase is { } d && (form.WeeklyMinutes!=Math.Clamp(d.MinutesPerWeek,15,3600) || form.UsualSessions!=SessionsOf(d)
+        || (d.LongestMinutes>0 && form.LongestMinutes!=Math.Clamp(d.LongestMinutes,5,1440)) || (d.RegularWeeks>0 && form.BaseWeeks<d.RegularWeeks));
+    void UseStrava()
+    {
+        if(form==null || KnownBase is not { } d) return;
+        form.WeeklyMinutes=pWeekly=Math.Clamp(d.MinutesPerWeek,15,3600);
+        form.UsualSessions=pSessions=SessionsOf(d);
+        if(d.LongestMinutes>0) form.LongestMinutes=pLongest=Math.Clamp(d.LongestMinutes,5,1440);
+        if(d.RegularWeeks>0 && !(form.BaseWeeks>=d.RegularWeeks)) form.BaseWeeks=pBase=d.RegularWeeks;
+        if(d.LongestKm>=.1) form.LongestKm=pKm=Math.Round(d.LongestKm,1);
+        prefillSport=form.SportType; correcting=false;
+    }
     SchedulePreferences EffectivePrefs => RaceAdvisor.ResolveBudget(prefs, SelectedGoals);
     string? BusyReason => busy ? T("Please wait for the current operation.", "Várd meg a folyamatban lévő műveletet.") : null;
     string? FormReason => BusyReason ?? (form is null ? null :
@@ -791,7 +835,7 @@ else
     void Select(int id){ if(!selected.Remove(id)) selected.Add(id); prefs.OtherSportMinutesPerWeek=null; replaceLegacy=false; PlaceRoutines(); PrefillOther(); }
     void MoveTo(int next)
     {
-        step=next;pickStep=null;focusStep=true;error=notice=null; if(next==2) Prefill();
+        step=next;pickStep=null;focusStep=true;error=notice=null; if(next==2){ correcting=false; Prefill(); }
         if(routeReady && !applyingRoute && new Uri(Nav.Uri).AbsolutePath != CalendarSetup.Path(next))
             Nav.NavigateTo(CalendarSetup.Path(next));
     }
