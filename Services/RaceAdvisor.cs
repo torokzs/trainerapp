@@ -96,13 +96,20 @@ public static class RaceAdvisor
         };
 
     // The most the calendar can use: fixed sessions plus each race sport's specific-block volume — the larger of
-    // usual load +65 %, what the distance typically needs, and what the long rehearsal needs (≤ 60 % of the week).
+    // usual load +65 %, what the distance typically needs, and the peak long session plus the other sessions of the week.
     public static int? SuggestedBudget(SchedulePreferences p, IEnumerable<Goal> goals)
     {
         var timed = goals.Where(g => g.WeeklyMinutes.HasValue).ToList();
         if (timed.Count == 0) return null;
+        double PeakWeek(Goal g)
+        {
+            bool run = g.SportType == SportType.Run;
+            double pace = LongRunLadder.Pace(g, g.TargetTime, p.RunReference);
+            double peakLong = run ? LongRunLadder.Peak(g, pace) * pace / 60 : LongRunLadder.Peak(g, pace);
+            return peakLong + (PlanPhases.TargetFrequency(g) - 1) * (run ? 70 : 110);
+        }
         var growth = timed.GroupBy(g => g.SportType).Sum(s => s.Max(g =>
-            Math.Max(Math.Max(g.WeeklyMinutes!.Value * 1.65, PlanPhases.DistanceMinutes(g)), LongRange(g).MinimumRehearsal / .6)));
+            Math.Max(Math.Max(g.WeeklyMinutes!.Value * 1.65, PlanPhases.DistanceMinutes(g)), PeakWeek(g))));
         var total = Math.Max(p.CrossTraining.Sum(s => s.Minutes) + growth, timed.Max(g => g.TargetTime?.TotalMinutes ?? 0));
         return Math.Clamp((int)Math.Ceiling(total / 15) * 15, 15, 3600);
     }
@@ -228,16 +235,8 @@ public static class RaceAdvisor
         if (p.MaxMinutesPerWeek.HasValue && budget < PlanPhases.DistanceMinutes(g) * .75)
             warnings.Add(T($"Your weekly limit leaves {budget} min for {sport}; this distance typically needs about {PlanPhases.DistanceMinutes(g)} min in the specific block. Raise the limit or leave it empty so the planner adapts it to your fitness.",
                 $"A heti keretből {budget} perc marad a versenysportra; ehhez a távhoz a célzott szakaszban kb. {PlanPhases.DistanceMinutes(g)} perc a jellemző. Emeld a keretet, vagy hagyd üresen, és a tervező az edzettségedhez igazítja."));
-        var (minimum, ceiling) = LongRange(g);
+        var (minimum, _) = LongRange(g);
         string? longRunWarning = null;
-        if (minimum > 0)
-        {
-            int toTaper = Math.Max(0, (days - RaceCalendar.TaperDays(g)) / 7);
-            var reachable = Math.Min(g.LongestMinutes.Value * Math.Pow(1.06, toTaper * .75), Math.Min(budget * .6, ceiling));
-            if (reachable < minimum)
-                warnings.Add(longRunWarning = T($"There is not enough time to build the long session safely to {minimum} min (about {reachable:0} min fits). The calendar builds as far as is safe; a later race or a shorter distance would suit you better.",
-                    $"A hosszú edzést nem lehet biztonságosan {minimum} percig felépíteni (kb. {reachable:0} perc fér bele). A naptár a biztonságos maximumig épít; egy későbbi verseny vagy rövidebb táv jobban illene hozzád."));
-        }
         var achievable = Achievable(g, p, today);
         var planning = PlanningTime(g, p, today);
         if (g.TargetTime is TimeSpan target && achievable is { } a && p.RunReference is { } best)
@@ -302,6 +301,20 @@ public static class RaceAdvisor
         var why = facts + Tradeoff(selected);
         if (g.ElevationGainMeters > 0) why += T($" Practise pacing on terrain resembling the event's {g.ElevationGainMeters:g} m of climbing.", $" A verseny {g.ElevationGainMeters:g} méteres szintemelkedéséhez hasonló terepen is gyakorold az erőbeosztást.");
         var phases = PlanPhases.For(g, selected, today);
+        // The long-run ladder from today's longest run: does it reach the usual rehearsal before the long run shortens?
+        double pace = LongRunLadder.Pace(g, planning, p.RunReference);
+        double rehearsal = LongRunLadder.Rehearsal(g, pace);
+        if (rehearsal > 0)
+        {
+            double reachable = Math.Min(LongRunLadder.Reachable(g, pace, phases, today, p.PreferredLongRunDay),
+                run ? Math.Floor(budget * .6 * 60 / pace * 2) / 2 : budget * .6);
+            if (reachable < rehearsal)
+                warnings.Add(longRunWarning = run
+                    ? T($"The long run can only be built safely to about {reachable:0.#} km; at least {rehearsal:0.#} km is advisable for this distance. The calendar builds as far as is safe; a later race or a shorter distance would suit you better.",
+                        $"A hosszú futást csak kb. {reachable:0.#} km-ig lehet biztonságosan felépíteni; ennél a távnál legalább {rehearsal:0.#} km-es próba ajánlott. A naptár a biztonságos maximumig épít; egy későbbi verseny vagy rövidebb táv jobban illene hozzád.")
+                    : T($"There is not enough time to build the long ride safely to {rehearsal:0} min (about {reachable:0} min fits). The calendar builds as far as is safe; a later race or a shorter distance would suit you better.",
+                        $"A hosszú tekerést nem lehet biztonságosan {rehearsal:0} percig felépíteni (kb. {reachable:0} perc fér bele). A naptár a biztonságos maximumig épít; egy későbbi verseny vagy rövidebb táv jobban illene hozzád."));
+        }
         return new(selected, why, limit, alternatives, source)
         {
             Warnings = warnings, Timings = timings.Values.ToArray(), Phases = phases,

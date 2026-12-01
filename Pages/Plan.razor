@@ -377,10 +377,9 @@
             {
                 CrossMode.Conflict => new CrossDay(x.Slot, false, T("Falls on your long-run or club day, so it is left out.", "A hosszú futás vagy a klubedzés napjára esik, ezért kimarad.")),
                 _ when actual is null => new CrossDay(x.Slot, false, x.Mode == CrossMode.Biweekly
-                    ? T("Every other week during the peak block: this is the week off.", "A csúcsszakaszban kéthetente: ez a pihenőhét.")
+                    ? T("Every other week in this phase, at full length: this is the week off.", "Ebben a szakaszban kéthetente, teljes hosszban: ez a kihagyott hét.")
                     : T("Paused this week so the race training gets the energy.", "Ezen a héten szünetel, hogy a versenyfelkészülésre maradjon energia.")),
-                CrossMode.Shortened => new CrossDay(actual, true, T($"Shorter than usual ({x.Slot.Minutes} min) to arrive fresh.", $"A szokottnál ({x.Slot.Minutes} perc) rövidebb, hogy frissen érkezz.")),
-                CrossMode.Biweekly => new CrossDay(actual, true, T($"Every other week now · {load}.", $"Most kéthetente · {load}.")),
+                CrossMode.Biweekly => new CrossDay(actual, true, T($"Every other week now, at full length · {load}.", $"Most kéthetente, teljes hosszban · {load}.")),
                 _ => new CrossDay(actual, true, x.Slot.IsHard ? T($"{load} · plan an easy day after.", $"{load} · utána könnyű nap jön.") : load)
             };
         }).ToArray();

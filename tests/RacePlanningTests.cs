@@ -98,7 +98,7 @@ public class RacePlanningTests
         Assert.Equal(32, h.Weeks.Count);
         Assert.Collection(h.Routines,
             r => { Assert.Equal(new CrossTrainingSlot(0, CrossSport.Pilates, 40, 3), r.Slot); Assert.Equal(Intensity.Easy, r.Intensity); Assert.Equal(6, r.Weeks); },
-            r => { Assert.Equal(new CrossTrainingSlot(3, CrossSport.Basketball, 90, 7), r.Slot); Assert.Equal(Intensity.Hard, r.Intensity); });
+            r => { Assert.Equal(new CrossTrainingSlot(3, CrossSport.Basketball, 90, 9), r.Slot); Assert.Equal(Intensity.Hard, r.Intensity); });
         Assert.True(h.Run.Recent);
         Assert.Equal((143, 23.0, 2.0, 95, 6, (int?)373),
             (h.Run.MinutesPerWeek, h.Run.KmPerWeek, h.Run.SessionsPerWeek, h.Run.LongestMinutes, h.Run.RegularWeeks, h.Run.PaceSecondsPerKm));
@@ -163,7 +163,9 @@ public class RacePlanningTests
         Assert.Equal(4, placed.MovedLongDayFrom); Assert.Equal(6, open.PreferredLongRunDay);
         Assert.Equal(routines.Select(r => r.Slot), open.CrossTraining);
         var training = RaceCalendar.Build([goal], open, Start, true)[goal.Id];
-        Assert.DoesNotContain(training, w => w.DayOfWeek is 0 or 3);
+        // Fixed sessions thin out near the race; a run may only take a fixed day in a week when that session is off.
+        var phases = RaceCalendar.Phases([(goal, RaceAdvisor.Choose(goal, open, Start, true).Method!.Value)], Start);
+        Assert.DoesNotContain(training, w => CrossSchedule.Week(RaceCalendar.Monday(w.ScheduledDate), open, phases).Any(s => s.Day == w.DayOfWeek));
         Assert.All(training.Where(w => w.WorkoutType == WorkoutType.Long), w => Assert.Equal(6, w.DayOfWeek));
 
         var tight = Schedule(); tight.MaxSessionsPerWeek = 4;
@@ -179,14 +181,14 @@ public class RacePlanningTests
         var goal = Event(); goal.EventDate = Start.AddDays(130); // Sunday
         var prefs = new SchedulePreferences { MaxSessionsPerWeek = 6, PreferredLongRunDay = 4 };
         RaceAdvisor.PlaceRoutines(prefs, History().Routines, [goal]);
-        Assert.Equal(510, RaceAdvisor.SuggestedBudget(prefs, [goal])); // 130 fixed + 225 × 1.65, rounded up to 15
+        Assert.Equal(585, RaceAdvisor.SuggestedBudget(prefs, [goal])); // fixed sessions + room for the marathon's growing long run
         goal.WeeklyMinutes = 60;
         prefs.MaxMinutesPerWeek = RaceAdvisor.SuggestedBudget(prefs, [goal]);
-        Assert.Equal(375, prefs.MaxMinutesPerWeek); // 130 fixed + the marathon's typical 240 specific-block minutes
+        Assert.Equal(585, prefs.MaxMinutesPerWeek); // a small usual week still needs room for the 32 km peak long run
         Assert.NotNull(RaceAdvisor.Assess(goal, prefs, Start, true).Method);
         goal.TargetTime = TimeSpan.FromMinutes(255);
         prefs.MaxMinutesPerWeek = RaceAdvisor.SuggestedBudget(prefs, [goal]);
-        Assert.Equal(375, prefs.MaxMinutesPerWeek); // the 255-min race fits; fixed sessions pause in race week
+        Assert.InRange(prefs.MaxMinutesPerWeek!.Value, 255, 584); // a faster runner covers the same 32 km in fewer minutes
         Assert.NotNull(RaceAdvisor.Assess(goal, prefs, Start, true).Method);
         goal.WeeklyMinutes = null;
         Assert.Null(RaceAdvisor.SuggestedBudget(prefs, [goal]));
@@ -206,19 +208,19 @@ public class RacePlanningTests
     }
 
     [Theory]
-    [InlineData(12,82)]
-    [InlineData(14,83)]
+    [InlineData(18,82)]
+    [InlineData(20,83)]
     public void ReachableMarathonRehearsalFitsWithoutCuttingRecovery(int weeks,int recentLong)
     {
         var goal=Event(); goal.EventDate=Start.AddDays(weeks*7+4); goal.LongestMinutes=recentLong; goal.WeeklyMinutes=190;
-        var draft=RaceCalendar.Preview([goal],Schedule(),Start,true);
+        var prefs=Schedule(); prefs.MaxMinutesPerWeek=380; // a long run may take at most 60 % of the week
+        var draft=RaceCalendar.Preview([goal],prefs,Start,true);
         Assert.Contains(draft.Workouts[goal.Id],w=>w.WorkoutType==WorkoutType.Race && w.ScheduledDate==goal.EventDate);
         Assert.DoesNotContain(draft.Warnings,w=>w.Contains("próba") || w.Contains("biztonságosan"));
-        var longs=draft.Workouts[goal.Id].Where(w=>w.WorkoutType==WorkoutType.Long).ToList();
-        Assert.Contains(longs,w=>w.TargetDurationMinutes>=120 && (goal.EventDate-w.ScheduledDate).Days is >14 and <=56);
-        Assert.True(longs.Single(w=>w.WeekNumber==4).TargetDurationMinutes<longs.Single(w=>w.WeekNumber==3).TargetDurationMinutes);
-        Assert.All(longs,w=>Assert.True(w.TargetDurationMinutes<=Math.Max(recentLong,longs.Where(x=>x.ScheduledDate<w.ScheduledDate)
-            .Select(x=>x.TargetDurationMinutes!.Value).DefaultIfEmpty().Max())*1.08+1));
+        var longs=draft.Workouts[goal.Id].Where(w=>w.WorkoutType==WorkoutType.Long).OrderBy(w=>w.ScheduledDate).ToList();
+        Assert.Contains(longs,w=>w.TargetDistanceKm>=28 && (goal.EventDate-w.ScheduledDate).Days is >=21 and <=56);
+        Assert.True(longs.Single(w=>w.WeekNumber==4).TargetDistanceKm<longs.Single(w=>w.WeekNumber==3).TargetDistanceKm);
+        Assert.All(longs.Skip(1),w=>Assert.True(w.TargetDistanceKm<=longs.Where(x=>x.ScheduledDate<w.ScheduledDate).Max(x=>x.TargetDistanceKm)+3));
     }
 
     [Fact]
@@ -234,12 +236,12 @@ public class RacePlanningTests
         using var http=new HttpClient();
         var planner=new TrainingPlanGenerator(factory,new AstraPlanningCoach(http,Options.Create(new AzureOpenAISettings()),NullLogger<AstraPlanningCoach>.Instance));
         var draft=RaceCalendar.Preview([goal],prefs,today,true);
-        Assert.Contains(draft.Warnings,w=>w.Contains("120 perc"));
+        Assert.Contains(draft.Warnings,w=>w.Contains("biztonságosan"));
         await planner.GenerateAsync(1,[goal.Id],prefs,"hu",false,false);
         var plan=await db.TrainingPlans.Include(p=>p.Workouts).SingleAsync();
         var explanation=PlanExplanation.Read(plan.AiDescription);
         Assert.False(explanation.OpeningBlock);
-        Assert.Contains(explanation.Warnings,w=>w.Contains("120 perc"));
+        Assert.Contains(explanation.Warnings,w=>w.Contains("biztonságosan"));
         Assert.False(string.IsNullOrWhiteSpace(explanation.PhasePlan));
         Assert.Equal(goal.EventDate,plan.EndDate);
         Assert.Single(plan.Workouts,w=>w.WorkoutType==WorkoutType.Race && w.ScheduledDate==goal.EventDate);
@@ -272,12 +274,13 @@ public class RacePlanningTests
     public void ClubReceivesARecoverySessionAndRestrictedBudgetStillLeavesOtherTrainingDays()
     {
         var goal=Event(SportType.Ride,true);
-        var prefs=Schedule();prefs.ClubTrainingDay=3;prefs.ClubTrainingType=WorkoutType.Tempo;prefs.MaxMinutesPerWeek=70;
+        var prefs=Schedule();prefs.ClubTrainingDay=3;prefs.ClubTrainingType=WorkoutType.Tempo;prefs.MaxMinutesPerWeek=100;
         goal.TargetTime=TimeSpan.FromMinutes(60);goal.TargetDistanceKm=30;
         var plan=RaceCalendar.Build([goal],prefs,Start,true)[1];
         var normal=plan.Where(w=>w.WeekNumber==2).ToList();
         Assert.Equal(3,normal.Count);
-        Assert.True(normal.Sum(w=>w.TargetDurationMinutes)<=70);
+        Assert.True(normal.Sum(w=>w.TargetDurationMinutes)<=100);
+        Assert.All(plan,w=>Assert.True(w.TargetDurationMinutes>=30));
         Assert.Contains(normal,w=>w.DayOfWeek==3 && w.WorkoutType==WorkoutType.Tempo);
         Assert.Contains(plan,w=>w.WeekNumber==4 && w.DayOfWeek==3 && w.WorkoutType==WorkoutType.Easy);
     }
@@ -296,9 +299,14 @@ public class RacePlanningTests
         Assert.InRange(longs[0].TargetDurationMinutes!.Value, longest - 4, longest);
         Assert.True(longs.Max(w => w.TargetDurationMinutes) >= expectedPeak);
         Assert.True(longs.Select(w => w.TargetDurationMinutes).Distinct().Count() >= 8);
-        // Runs are rounded down to whole half-kilometres, so allow a few minutes of rounding on top of 8 % growth.
+        // Long runs grow by at most 3 km a step (rounded to half-kilometres); long rides by about 10 %.
         foreach (var w in longs.Skip(1))
-            Assert.True(w.TargetDurationMinutes <= Math.Max(longest, longs.Where(p => p.ScheduledDate < w.ScheduledDate).Max(p => p.TargetDurationMinutes)!.Value) * 1.08 + 4);
+        {
+            var before = longs.Where(p => p.ScheduledDate < w.ScheduledDate).ToList();
+            if (sport == SportType.Run)
+                Assert.True(w.TargetDistanceKm <= before.Max(p => p.TargetDistanceKm!.Value) + 3);
+            else Assert.True(w.TargetDurationMinutes <= Math.Max(longest, before.Max(p => p.TargetDurationMinutes!.Value)) * 1.10 + 5);
+        }
         var weeks = training.GroupBy(w => w.WeekNumber).ToDictionary(gr => gr.Key, gr => gr.Sum(w => w.TargetDurationMinutes!.Value));
         Assert.True(weeks[4] < weeks[3] * .83 && weeks[8] < weeks[7] * .83);
         Assert.True(weeks[7] > weeks[2]);
@@ -495,7 +503,8 @@ public class RacePlanningTests
         var third=weeks.First(w=>w.Count()==3);
         Assert.True(third.Key>=5);
         Assert.DoesNotContain(third,w=>w.WorkoutType is WorkoutType.Intervals or WorkoutType.Tempo);
-        Assert.True(third.Sum(w=>w.TargetDurationMinutes)<=weeks.Where(w=>w.Key<third.Key).Max(w=>w.Sum(x=>x.TargetDurationMinutes)));
+        // The extra run shares the week: running time grows at most ~12 % over the biggest earlier week.
+        Assert.True(third.Sum(w=>w.TargetDurationMinutes)<=weeks.Where(w=>w.Key<third.Key).Max(w=>w.Sum(x=>x.TargetDurationMinutes))*1.12+1);
         p.MaxSessionsPerWeek=2;
         Assert.All(RaceCalendar.Build([g],p,Start,true)[g.Id].GroupBy(w=>w.WeekNumber),w=>Assert.True(w.Count()<=2));
     }
@@ -514,10 +523,40 @@ public class RacePlanningTests
         Assert.Contains(draft.Warnings,w=>w.StartsWith("Kosárlabda (kedd") && w.Contains("most a megszokott módon") && w.Contains("szünetel"));
         var phases=RaceCalendar.Phases([(g,RaceAdvisor.Choose(g,p,Start,true).Method!.Value)],Start);
         Assert.Equal(2,CrossSchedule.Week(RaceCalendar.Monday(Start),p,phases).Count);
-        Assert.True(CrossSchedule.Week(phases[0].SpecificStart.AddDays(7),p,phases).Count(s=>s.IsHard)<=1);
+        // Build weeks keep at most two hard sessions and alternate them; the peak keeps at most one.
+        var build=Enumerable.Range(0,30).Select(i=>RaceCalendar.Monday(Start).AddDays(7*i))
+            .Where(m=>m>=phases[0].SpecificStart && m<g.EventDate).Select(m=>(m,phase:phases[0].At(m),hard:CrossSchedule.Week(m,p,phases).Count(s=>s.IsHard))).ToList();
+        Assert.All(build,w=>Assert.True(w.hard<=(w.phase==TrainingPhase.Build ? 2 : 1)));
+        Assert.All(build.Zip(build.Skip(1)).Where(x=>x.First.phase==TrainingPhase.Build && x.Second.phase==TrainingPhase.Build),
+            x=>Assert.True(x.First.hard+x.Second.hard<=3));
         Assert.Empty(CrossSchedule.Week(RaceCalendar.Monday(g.EventDate),p,phases));
         Assert.Contains(runs.GroupBy(w=>RaceCalendar.Monday(w.ScheduledDate)),week=>week.Count()>=4);
         Assert.DoesNotContain(runs,w=>w.DayOfWeek is 1 or 3 && w.ScheduledDate<phases[0].SpecificStart);
+    }
+
+    [Fact]
+    public void AMarathonBesideBasketballBuildsRealLongRunsTempoAndThinsTheFixedSessionsByCount()
+    {
+        var today=new DateTime(2026,12,1);
+        var g=new Goal{Id=1,Name="Maraton",SportType=SportType.Run,EventDate=new DateTime(2027,3,7),TargetDistanceKm=42.195,
+            TargetTime=TimeSpan.FromHours(4.5),StretchTime=TimeSpan.FromHours(4),UsualSessions=2,WeeklyMinutes=104,
+            LongestMinutes=87,LongestKm=14,BaseWeeks=32};
+        var p=new SchedulePreferences{MaxSessionsPerWeek=6,AvailableDays=[true,true,true,true,true,true,true],PreferredLongRunDay=5,
+            CrossTraining=[new(0,CrossSport.Basketball,103,9),new(3,CrossSport.Basketball,93,9)],
+            SeasonalActivities=[new(SportType.Ride,true,SeasonalActivity.Winter,50)]};
+        var plan=RaceCalendar.Preview([g],p,today,true).Workouts[g.Id];
+        var longs=plan.Where(w=>w.WorkoutType==WorkoutType.Long).Select(w=>w.TargetDistanceKm!.Value).ToList();
+        Assert.True(longs.Count(km=>km>=30)>=2);
+        Assert.True(longs.Count(km=>km>=21)>=4);
+        Assert.All(plan.Where(w=>w.WorkoutType!=WorkoutType.Race),w=>Assert.True(w.TargetDurationMinutes>=30));
+        Assert.Contains(plan,w=>w.SportType==SportType.Run && w.WorkoutType==WorkoutType.Tempo);
+        Assert.Contains(plan,w=>w.SportType==SportType.Ride && w.WorkoutType==WorkoutType.Tempo);
+        // Basketball keeps its length; it comes less often (some weeks with one session, then none).
+        var phases=RaceCalendar.Phases([(g,RaceAdvisor.Choose(g,p,today,true).Method!.Value)],today);
+        var weeks=Enumerable.Range(0,14).Select(i=>CrossSchedule.Week(RaceCalendar.Monday(today).AddDays(7*i),p,phases)).ToList();
+        Assert.All(weeks.SelectMany(w=>w),s=>Assert.Contains(s.Minutes,new[]{103,93}));
+        Assert.Contains(weeks,w=>w.Count==1);
+        Assert.Contains(weeks,w=>w.Count==0);
     }
 
     [Fact]

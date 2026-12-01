@@ -32,9 +32,10 @@ public static class PlanPhases
 
     public static int TargetFrequency(Goal g) => Run(g) ? g.TargetDistanceKm >= 30 ? 4 : 3 : g.TargetDistanceKm >= 100 ? 4 : 3;
 
-    /// <summary>Weekly minutes a well-prepared recreational athlete typically reaches in the specific block.</summary>
+    /// <summary>Weekly minutes a well-prepared recreational athlete typically reaches in the specific block
+    /// (marathon: 50–60 km a week with a 30+ km long run at around 7 min/km).</summary>
     public static int DistanceMinutes(Goal g) => Run(g)
-        ? g.TargetDistanceKm >= 40 ? 240 : g.TargetDistanceKm >= 21 ? 180 : g.TargetDistanceKm >= 10 ? 150 : 120
+        ? g.TargetDistanceKm >= 40 ? 420 : g.TargetDistanceKm >= 30 ? 360 : g.TargetDistanceKm >= 21 ? 300 : g.TargetDistanceKm >= 10 ? 240 : 180
         : g.TargetDistanceKm >= 160 ? 420 : g.TargetDistanceKm >= 100 ? 330 : g.TargetDistanceKm >= 70 ? 270 : 200;
 
     /// <summary>Long session a specific block should start from.</summary>
@@ -44,7 +45,7 @@ public static class PlanPhases
 
     /// <summary>Longest session during the base phase: enough to stay durable without a race-length build.</summary>
     public static int BaseLongCap(Goal g) => Run(g)
-        ? g.TargetDistanceKm >= 40 ? 100 : g.TargetDistanceKm >= 30 ? 85 : g.TargetDistanceKm >= 21 ? 75 : g.TargetDistanceKm >= 10 ? 60 : 45
+        ? g.TargetDistanceKm >= 40 ? 120 : g.TargetDistanceKm >= 30 ? 100 : g.TargetDistanceKm >= 21 ? 90 : g.TargetDistanceKm >= 10 ? 70 : 50
         : g.TargetDistanceKm >= 160 ? 180 : g.TargetDistanceKm >= 100 ? 150 : g.TargetDistanceKm >= 70 ? 120 : 90;
 
     public static int SpecificWeeks(Goal g, TrainingMethodology m)
@@ -141,11 +142,12 @@ public static class PlanPhases
     }
 }
 
-public enum CrossMode { Full, Biweekly, Shortened, Paused, Conflict }
+public enum CrossMode { Full, Biweekly, Paused, Conflict }
 
 /// <summary>
-/// Fixed sessions (basketball, pilates…) are never a blocker. In the base phase they stay; in the specific build only one
-/// hard session remains, every other week in the peak block, and they pause in taper and race week.
+/// Fixed sessions (basketball, pilates…) are never a blocker and always keep their usual length; only how often they
+/// happen changes. Base: all of them. Specific build: one hard session weekly, the other hard ones every other week.
+/// Peak: one hard session every other week. Taper and the week after a race: hard ones pause, light ones every other week.
 /// </summary>
 public static class CrossSchedule
 {
@@ -170,14 +172,17 @@ public static class CrossSchedule
         return p.CrossTraining.Where(s => !Conflicts(s, p)).Select(s => phase switch
         {
             TrainingPhase.Base => s,
-            TrainingPhase.Taper => s.IsHard ? null : Shorten(s),
+            TrainingPhase.Taper => s.IsHard ? null : s,
             _ => s.IsHard && s != kept ? null : s
         }).OfType<CrossTrainingSlot>().ToList();
     }
 
-    static CrossTrainingSlot Shorten(CrossTrainingSlot s) => s with { Minutes = Math.Max(Math.Min(15, s.Minutes), (int)Math.Round(s.Minutes * .6 / 5) * 5) };
-
-    static bool KeepWeek(DateTime monday) => (monday - new DateTime(2000, 1, 3)).Days / 7 % 2 == 0;
+    // Every-other-week sessions alternate: two biweekly basketball nights never fall into the same week.
+    static bool KeepWeek(DateTime monday, CrossTrainingSlot s, SchedulePreferences p)
+    {
+        int index = p.CrossTraining.Where(x => x.IsHard == s.IsHard).OrderBy(x => x.Day).ToList().IndexOf(s);
+        return ((monday - new DateTime(2000, 1, 3)).Days / 7 + Math.Max(0, index)) % 2 == 0;
+    }
 
     /// <summary>Mode of every fixed session in the week starting on <paramref name="monday"/>.</summary>
     public static IReadOnlyList<(CrossTrainingSlot Slot, CrossMode Mode)> Modes(DateTime monday, SchedulePreferences p, IReadOnlyList<RacePhases> races)
@@ -200,8 +205,8 @@ public static class CrossSchedule
                 mode = phase switch
                 {
                     TrainingPhase.Base => CrossMode.Full,
-                    TrainingPhase.Taper => s.IsHard ? CrossMode.Paused : CrossMode.Shortened,
-                    TrainingPhase.Build => !s.IsHard || s == kept ? CrossMode.Full : CrossMode.Paused,
+                    TrainingPhase.Taper => s.IsHard ? CrossMode.Paused : CrossMode.Biweekly,
+                    TrainingPhase.Build => !s.IsHard || s == kept ? CrossMode.Full : CrossMode.Biweekly,
                     _ => !s.IsHard ? CrossMode.Full : s == kept ? CrossMode.Biweekly : CrossMode.Paused
                 };
             }
@@ -209,13 +214,13 @@ public static class CrossSchedule
         }
         // Leave enough days for the race sport: drop the heaviest hard sessions first, then the light ones.
         int required = RequiredDays(phaseNow, upcoming);
-        bool Active(CrossMode m) => m is CrossMode.Full or CrossMode.Shortened || m == CrossMode.Biweekly && KeepWeek(monday);
+        bool Active((CrossTrainingSlot Slot, CrossMode Mode) r) => r.Mode == CrossMode.Full || r.Mode == CrossMode.Biweekly && KeepWeek(monday, r.Slot, p);
         int Free()
         {
-            int days = p.GetAvailableDayIndices().Count(d => !result.Any(r => r.Slot.Day == d && Active(r.Mode)));
-            return Math.Min(days, p.MaxSessionsPerWeek - result.Count(r => Active(r.Mode)));
+            int days = p.GetAvailableDayIndices().Count(d => !result.Any(r => r.Slot.Day == d && Active(r)));
+            return Math.Min(days, p.MaxSessionsPerWeek - result.Count(Active));
         }
-        foreach (var i in Enumerable.Range(0, result.Count).Where(i => Active(result[i].Mode))
+        foreach (var i in Enumerable.Range(0, result.Count).Where(i => Active(result[i]))
                      .OrderByDescending(i => result[i].Slot.IsHard).ThenByDescending(i => result[i].Slot.Load).ToArray())
         {
             if (upcoming.Length == 0 || Free() >= required) break;
@@ -229,8 +234,7 @@ public static class CrossSchedule
         Modes(monday, p, races).Select(x => x.Mode switch
         {
             CrossMode.Full => x.Slot,
-            CrossMode.Shortened => Shorten(x.Slot),
-            CrossMode.Biweekly when KeepWeek(monday) => x.Slot,
+            CrossMode.Biweekly when KeepWeek(monday, x.Slot, p) => x.Slot,
             _ => null
         }).OfType<CrossTrainingSlot>().ToList();
 
@@ -262,8 +266,7 @@ public static class CrossSchedule
             string Text(CrossMode m) => m switch
             {
                 CrossMode.Full => T("as usual", "a megszokott módon"),
-                CrossMode.Biweekly => T("every other week", "kéthetente"),
-                CrossMode.Shortened => T($"shorter, about {Shorten(slot).Minutes} min", $"rövidebben, kb. {Shorten(slot).Minutes} perc"),
+                CrossMode.Biweekly => T("every other week, at full length", "kéthetente, teljes hosszban"),
                 _ => T("paused", "szünetel")
             };
             var segments = new List<string>();

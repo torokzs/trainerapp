@@ -91,6 +91,11 @@ public sealed record StravaHistory(DateTime Today, int Activities, bool Truncate
     // Stop-and-go sports (sprints, jumps, changes of direction) load more than their average heart rate shows.
     internal static bool Intermittent(CrossSport sport) => sport is CrossSport.Basketball or CrossSport.TeamSport or CrossSport.Racket or CrossSport.Hiit;
 
+    // Average heart rate hides the sprints, so a game is at least its sport's typical load, and long games
+    // accumulate fatigue: a 100-minute basketball session is about as tiring as two hours at half-marathon pace.
+    internal static int IntermittentEffort(int? hrEffort, CrossSport sport, int minutes) =>
+        Math.Min(9, Math.Max((hrEffort ?? 0) + 1, DefaultEffort(sport)) + (minutes >= 60 ? 1 : 0) + (minutes >= 90 ? 1 : 0));
+
     public static StravaHistory Build(IReadOnlyList<StravaHistoryActivity> source, DateTime today, bool truncated)
     {
         var recentTruncated = truncated && source.All(r => r.LocalStart.Date > today.Date.AddDays(-CoachDays));
@@ -126,8 +131,9 @@ public sealed record StravaHistory(DateTime Today, int Activities, bool Truncate
             var relative = r.Meters / r.MovingSeconds / median;
             return relative >= 1.08 && r.MovingSeconds < 75 * 60 ? Intensity.Hard : relative >= 1.03 ? Intensity.Moderate : Intensity.Easy;
         }
-        int Effort(StravaHistoryActivity r, CrossSport sport) => Ratio(r) is double ratio
-            ? Math.Min(10, EffortFromHr(ratio) + (Intermittent(sport) ? 1 : 0)) : DefaultEffort(sport);
+        int Effort(StravaHistoryActivity r, CrossSport sport) => Intermittent(sport)
+            ? IntermittentEffort(Ratio(r) is double ratio ? EffortFromHr(ratio) : null, sport, Minutes(r))
+            : Ratio(r) is double hr ? EffortFromHr(hr) : DefaultEffort(sport);
 
         DisciplineHistory Discipline(SportType sport)
         {

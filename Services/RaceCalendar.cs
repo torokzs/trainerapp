@@ -49,15 +49,33 @@ public static class RaceCalendar
         public readonly TrainingMethodology Method = method;
         public readonly TrainingPhase Phase = phase;
         public readonly bool Light = light, PostRace = postRace;
-        public bool AerobicSupport, Club, ClubCalmed, Variant, Extra;
+        public bool AerobicSupport, Club, ClubCalmed, Variant, Extra, TempoFinish, TempoRide;
         public SeasonalActivity? Ride;
         public WorkoutType Type = WorkoutType.Easy;
         public double Minutes;
+        // Long runs: exact distance from the ladder, its pace (s/km) and the race-pace kilometres at the end.
+        public double Km, Pace, FinishKm;
         public int Day => (Date - Monday(Date)).Days;
     }
 
-    private sealed record Load(int Week, SportType Sport, int Total, int Long, int Short, int Sessions);
     private sealed record Targets(TimeSpan? Goal, RunBenchmark? Best, int? MaxHr, double RaceKm);
+
+    // Minutes the other sessions grow towards (by distance tier and phase). Every session is at least 30 minutes.
+    private static double SupportTarget(Slot s)
+    {
+        bool run = s.Goal.SportType == SportType.Run;
+        double km = s.Goal.TargetDistanceKm;
+        int tier = run ? km >= 30 ? 3 : km >= 21 ? 2 : km >= 10 ? 1 : 0 : km >= 160 ? 3 : km >= 100 ? 2 : km >= 70 ? 1 : 0;
+        int phaseStep = s.Phase switch { TrainingPhase.Build => 1, TrainingPhase.Peak or TrainingPhase.Taper => 2, _ => 0 };
+        double target = s.Type switch
+        {
+            WorkoutType.Recovery => run ? 30 : 45,
+            WorkoutType.Tempo or WorkoutType.Intervals => (run ? new[] { 40, 45, 50, 55 } : new[] { 60, 75, 90, 90 })[tier] + (run ? 5 : 10) * phaseStep,
+            _ when s.AerobicSupport => (run ? new[] { 40, 50, 65, 70 } : new[] { 75, 90, 120, 150 })[tier] + (s.Phase == TrainingPhase.Peak ? run ? 15 : 30 : 0),
+            _ => (run ? new[] { 30, 35, 40, 45 } : new[] { 45, 60, 75, 90 })[tier] + (run ? 5 : 10) * phaseStep
+        };
+        return s.Method == TrainingMethodology.HighVolume ? target * 1.15 : target;
+    }
 
     // Sessions of the race sport this week: from the usual count towards what the distance needs, one more about every month.
     // While hard fixed sessions (e.g. basketball) still run in the base phase, at most three.
@@ -110,7 +128,9 @@ public static class RaceCalendar
         var hard = recorded.Where(w => IsQuality(w.WorkoutType) || w.WorkoutType == WorkoutType.Race)
             .Select(w => w.ScheduledDate.Date).Concat(races.Select(g => g.EventDate.Date)).ToHashSet();
         var longDays = recorded.Where(w => w.WorkoutType == WorkoutType.Long).Select(w => w.ScheduledDate.Date).ToHashSet();
-        var loads = new List<Load>();
+        var ladders = new Dictionary<SportType, LongRunLadder.State>();
+        var ramp = new Dictionary<SportType, double>();
+        var lastShorter = new Dictionary<SportType, int>();
         // Hard fixed sessions by date, so a Sunday game also protects the next Monday.
         var crossHard = new HashSet<DateTime>();
         for (var mon = startWeek; mon <= end; mon = mon.AddDays(7))
@@ -180,36 +200,34 @@ public static class RaceCalendar
                 s.ClubCalmed = true;
             if (club == null && !hard.Any(d => d >= mon && d < weekEnd))
             {
-                var quality = slots.Where(s => s.Type == WorkoutType.Easy && !s.Light && !s.PostRace && !s.Club &&
-                    s.Method is not (TrainingMethodology.EasyFoundation or TrainingMethodology.HighVolume) &&
-                    RaceAdvisor.QualityDay(s.Day, weekPrefs) && !Near(hard, s.Date) && !Near(crossHard, s.Date) && !Near(longDays, s.Date) &&
-                    (s.Phase != TrainingPhase.Base || week % 2 == 1) &&
-                    (s.Phase != TrainingPhase.Taper || (s.Goal.EventDate.Date - s.Date).Days >= 4 &&
-                        result[s.Goal.Id].Any(w => IsQuality(w.WorkoutType))))
+                // Pyramidal, threshold and block plans: a tempo or race-pace session every week of the specific build
+                // (every other week in the base). Easy-foundation and high-volume plans stay easy: their variety comes
+                // from the race-pace finishes of the long and endurance runs.
+                bool Wants(Slot s) => s.Method switch
+                {
+                    TrainingMethodology.EasyFoundation or TrainingMethodology.HighVolume => false,
+                    _ => s.Phase != TrainingPhase.Base || week % 2 == 1
+                } && (s.Phase != TrainingPhase.Taper || (s.Goal.EventDate.Date - s.Date).Days >= 4 && result[s.Goal.Id].Any(w => IsQuality(w.WorkoutType)));
+                var candidates = slots.Where(s => s.Type == WorkoutType.Easy && !s.Light && !s.PostRace && !s.Club && Wants(s)).ToList();
+                var quality = candidates.Where(s => RaceAdvisor.QualityDay(s.Day, weekPrefs) && !Near(hard, s.Date) && !Near(crossHard, s.Date) && !Near(longDays, s.Date))
                     .OrderByDescending(s => s.Phase != TrainingPhase.Taper).FirstOrDefault();
+                // Busy weeks (e.g. basketball twice): the day with the most room around the hard days, even next to a game.
+                if (quality == null && prefs.ClubTrainingType is not (WorkoutType.Intervals or WorkoutType.Tempo))
+                {
+                    int Room(DateTime d) => crossHard.Concat(longDays).Concat(hard).Select(x => Math.Abs((x - d).Days)).Where(x => x <= 7).DefaultIfEmpty(7).Min();
+                    quality = candidates.Where(s => !crossHard.Contains(s.Date) && !Near(hard, s.Date) && !Near(longDays, s.Date))
+                        .OrderByDescending(s => Room(s.Date)).ThenBy(s => s.Date).FirstOrDefault();
+                }
                 if (quality != null) quality.Type = quality.Method == TrainingMethodology.Polarized ||
                     quality.Method == TrainingMethodology.BlockPeriodization && week / 4 % 2 == 1 ? WorkoutType.Intervals : WorkoutType.Tempo;
             }
-            int step = 2 * (week / 4) + Math.Min(week % 4, 2);
-            foreach (var group in slots.GroupBy(s => s.Goal.SportType))
+            int Priority(Slot s) => s.Type == WorkoutType.Long ? 4 : s.Club ? 3 : IsQuality(s.Type) ? 2 : s.AerobicSupport ? 1 : 0;
+            foreach (var group in slots.GroupBy(s => s.Goal.SportType).ToList())
             {
                 var goal = group.First().Goal;
-                var phase = group.Max(s => s.Phase);
                 double usual = goal.WeeklyMinutes!.Value, longest = Math.Min(usual, goal.LongestMinutes!.Value);
                 double ordinary = goal.UsualSessions == 1 ? longest : Math.Min(longest,
                     Math.Max((usual - longest) / (goal.UsualSessions!.Value - 1), usual / goal.UsualSessions.Value * .55));
-                var recent = loads.Where(l => l.Sport == group.Key && l.Week >= week - 4).ToArray();
-                // Grow from a recent loaded week (about 8 % at a time), not from weeks elapsed while another sport had the slots.
-                double Cap(double baseline, Func<Load, int> metric)
-                {
-                    if (week == 0) return baseline;
-                    int peak = recent.Select(metric).DefaultIfEmpty().Max();
-                    double anchor = peak > 0 ? peak : baseline * .75;
-                    return Math.Max(week <= 4 ? baseline : 0, anchor) * 1.08;
-                }
-                var (_, ceiling) = RaceAdvisor.LongRange(goal);
-                double longCap = phase == TrainingPhase.Base ? Math.Max(PlanPhases.BaseLongCap(goal), Math.Min(goal.LongestMinutes.Value, ceiling)) : ceiling;
-                double normalLong = Math.Min(longCap, Math.Min(longest * (1 + .08 * step), Cap(longest, l => l.Long)));
                 if (group.Count() >= 3)
                 {
                     var medium = group.FirstOrDefault(s => !s.Light && !s.PostRace && s.Type == WorkoutType.Easy && !s.Club &&
@@ -219,22 +237,82 @@ public static class RaceCalendar
                 }
                 foreach (var s in group)
                 {
-                    double ordinaryGrowth = s.Method == TrainingMethodology.HighVolume ? .072 : .045;
-                    double emphasis = s.AerobicSupport ? 1.10 : s.Type == WorkoutType.Easy && group.Count() > 2 ? .94 : 1;
-                    s.Minutes = s.Type == WorkoutType.Long ? normalLong : Math.Min(normalLong,
-                        Math.Min(ordinary * (1 + ordinaryGrowth * step) * emphasis, Cap(ordinary, l => l.Short)));
+                    int left = (s.Goal.EventDate.Date - s.Date).Days;
+                    if (s.Type == WorkoutType.Long)
+                    {
+                        // The long session follows its own ladder (km for runs), carried on to a later race of the same sport.
+                        double pace = LongRunLadder.Pace(s.Goal, targets[s.Goal.Id].Goal, targets[s.Goal.Id].Best);
+                        if (!ladders.TryGetValue(group.Key, out var ladder)) ladders[group.Key] = ladder = new(s.Goal, pace);
+                        else ladder.Retarget(s.Goal, pace);
+                        double value = ladder.Next(s.Phase, s.Light, left);
+                        s.Pace = pace;
+                        if (group.Key == SportType.Run) { s.Km = value; s.Minutes = value * pace / 60; }
+                        else s.Minutes = value;
+                        continue;
+                    }
+                    // From the usual session length up to the distance's target, at most 5 minutes more per week.
+                    double factor = s.PostRace ? .53 : s.Phase == TrainingPhase.Taper ? (left <= 6 ? .48 : .70) : s.Light ? .73 : 1;
+                    s.Minutes = Math.Max(30, Math.Min(Math.Max(SupportTarget(s), ordinary), Math.Max(30, ordinary) + 5 * week) * factor);
                 }
-                // Base: durable volume without a race-length build; specific block: what the distance needs.
-                double phaseCap = phase == TrainingPhase.Base
-                    ? Math.Max(usual * 1.25, PlanPhases.DistanceMinutes(goal) * .65)
-                    : Math.Max(usual * 1.65, PlanPhases.DistanceMinutes(goal));
-                // The week a session is added keeps the recent volume: one change at a time.
-                double totalCap = Cap(usual, l => l.Total);
-                int sessions = group.Count() + trained.Count(w => w.SportType == group.Key);
-                if (recent.Length > 0 && sessions > recent.Max(l => l.Sessions)) totalCap = Math.Min(totalCap, recent.Max(l => l.Total));
-                Fit(group.ToArray(), Math.Min(phaseCap, totalCap) - sportUsed.GetValueOrDefault(group.Key));
+                // Weekly time in the race sport grows at most ~12 % over the biggest earlier full week. The long session
+                // keeps its ladder; the shorter sessions share the rest, and an extra session only comes when 30 minutes fit.
+                if (!group.Any(s => s.Light || s.PostRace || s.Phase == TrainingPhase.Taper))
+                {
+                    double room = ramp.GetValueOrDefault(group.Key, usual) * 1.12 - group.Where(s => s.Type == WorkoutType.Long).Sum(s => s.Minutes);
+                    var shorter = group.Where(s => s.Type != WorkoutType.Long).ToList();
+                    int keep = Math.Max(1, goal.UsualSessions!.Value - (group.Count() - shorter.Count));
+                    while (shorter.Count > keep && shorter.Count * 30 > room)
+                    {
+                        var drop = shorter.OrderBy(Priority).ThenByDescending(s => s.Date).First();
+                        shorter.Remove(drop); slots.Remove(drop);
+                    }
+                    double sum = shorter.Sum(s => s.Minutes);
+                    if (sum > room && sum > 0)
+                        foreach (var s in shorter) s.Minutes = Math.Max(30, s.Minutes * Math.Max(0, room) / sum);
+                    lastShorter[group.Key] = shorter.Count;
+                }
+                // A cutback week never has more sessions than the full week before it.
+                else if (group.Any(s => s.Light) && lastShorter.TryGetValue(group.Key, out int before))
+                {
+                    var shorter = group.Where(s => s.Type != WorkoutType.Long).ToList();
+                    while (shorter.Count > Math.Max(1, before))
+                    {
+                        var drop = shorter.OrderBy(Priority).ThenByDescending(s => s.Date).First();
+                        shorter.Remove(drop); slots.Remove(drop);
+                    }
+                }
             }
-            Fit(slots, minutes);
+            // Every session lasts at least 30 minutes. When the weekly limit cannot hold them all, the week has one fewer
+            // session (easy first, then the endurance run, the quality and the club session; the long run last).
+            var wanted = slots.ToDictionary(s => s, s => (s.Minutes, s.Km));
+            while (true)
+            {
+                foreach (var s in slots) (s.Minutes, s.Km) = wanted[s];
+                Fit(slots, minutes);
+                foreach (var s in slots)
+                {
+                    s.Minutes = Math.Max(30, s.Minutes);
+                    // A weekly limit may shorten the long run: keep its distance in step with the minutes.
+                    if (s.Type == WorkoutType.Long && s.Km > 0 && s.Minutes < s.Km * s.Pace / 60 - .5)
+                        s.Km = Math.Max(1, Math.Floor(s.Minutes * 60 / s.Pace * 2) / 2);
+                }
+                if (slots.Count == 0 || slots.Sum(s => Math.Round(s.Minutes)) <= Math.Max(0, minutes)) break;
+                slots.Remove(slots.OrderBy(s => slots.Count(o => o.Goal.SportType == s.Goal.SportType) > 1 ? 0 : 1)
+                    .ThenBy(Priority).ThenByDescending(s => s.Date).First());
+            }
+            foreach (var gr in slots.GroupBy(s => s.Goal.SportType).Where(gr => !gr.Any(s => s.Light || s.PostRace || s.Phase == TrainingPhase.Taper)))
+                ramp[gr.Key] = Math.Max(ramp.GetValueOrDefault(gr.Key, gr.First().Goal.WeeklyMinutes!.Value), gr.Sum(s => s.Minutes));
+            foreach (var s in slots.Where(s => s.Goal.SportType == SportType.Run && targets[s.Goal.Id].Goal != null &&
+                s.Method != TrainingMethodology.EasyFoundation && s.Phase is TrainingPhase.Build or TrainingPhase.Peak && !s.Light))
+            {
+                // Race pace at the end of every other long run (the longest runs, 29 km and up, stay easy).
+                if (s.Type == WorkoutType.Long && s.Km >= 12 && s.Km < Math.Min(29, LongRunLadder.Peak(s.Goal, s.Pace) - .1) &&
+                    (s.Phase == TrainingPhase.Peak || week % 2 == 0))
+                    s.FinishKm = Math.Clamp(Math.Round(s.Km * (s.Phase == TrainingPhase.Peak ? .25 : .15)), 2, 10);
+                // Weeks without a tempo session: the mid-week endurance run ends at race pace instead.
+                if (s.AerobicSupport && week % 2 == 1 && s.Method != TrainingMethodology.Polarized && !slots.Any(q => q.Type == WorkoutType.Tempo))
+                    s.TempoFinish = true;
+            }
             // Variety: one easy run a week gets a twist; a favourite seasonal ride comes on top of the runs while
             // there is a free day and spare time, and only replaces an easy run when the runs fill the week (4+).
             var easy = slots.Where(s => s.Type == WorkoutType.Easy && s.Goal.SportType == SportType.Run &&
@@ -243,20 +321,29 @@ public static class RaceCalendar
             if (!rideGoal && slots.FirstOrDefault(s => s.Goal.SportType == SportType.Run)?.Goal is { } runGoal &&
                 cross.Count + trained.Count + slots.Count + races.Count(g => g.EventDate.Date >= mon && g.EventDate.Date < weekEnd) < prefs.MaxSessionsPerWeek)
             {
-                var free = available.Where(d => slots.All(s => s.Day != d))
-                    .OrderBy(d => longDays.Contains(mon.AddDays(d + 1)) ? 1 : 0).ThenByDescending(d => d).Cast<int?>().FirstOrDefault();
+                // Never the day before the long run, nor next to a tempo or interval run.
+                var free = available.Where(d => slots.All(s => s.Day != d) && !longDays.Contains(mon.AddDays(d + 1)) &&
+                        !Near(hard, mon.AddDays(d)) && !slots.Any(q => IsQuality(q.Type) && Math.Abs((q.Date - mon.AddDays(d)).Days) == 1))
+                    .OrderByDescending(d => d).Cast<int?>().FirstOrDefault();
                 if (free is int day)
                 {
                     var date = mon.AddDays(day);
                     var phase = phaseOf[runGoal.Id].At(date);
                     double spare = Math.Floor((minutes - slots.Sum(s => s.Minutes)) / 5) * 5;
-                    if (phase is TrainingPhase.Base or TrainingPhase.Build &&
+                    bool light = week % 4 == 3;
+                    if (phase is TrainingPhase.Base or TrainingPhase.Build or TrainingPhase.Peak &&
                         prefs.SeasonalActivities.Where(a => a.Sport == SportType.Ride && a.InSeason(date)).MaxBy(a => a.Minutes) is { } favourite &&
                         Math.Min(favourite.Minutes, spare) >= 30)
                     {
                         // Describe turns run minutes into ride minutes (×1.2), so this lands on the ride's usual length.
-                        slots.Add(new Slot(runGoal, date, methods[runGoal.Id], phase, week % 4 == 3, false)
-                            { Ride = favourite, Extra = true, Minutes = Math.Min(favourite.Minutes, spare) / 1.2 });
+                        double rideMinutes = Math.Max(30, Math.Min(favourite.Minutes, spare) * (light ? .73 : 1));
+                        slots.Add(new Slot(runGoal, date, methods[runGoal.Id], phase, light, false)
+                        {
+                            Ride = favourite, Extra = true, Minutes = rideMinutes / 1.2,
+                            // Every other week a tempo ride: the base alternates it with the tempo run, the build adds it.
+                            TempoRide = !light && methods[runGoal.Id] != TrainingMethodology.EasyFoundation &&
+                                (phase == TrainingPhase.Base ? week % 2 == 0 : week % 2 == 1)
+                        });
                         extraRide = true;
                     }
                 }
@@ -266,43 +353,46 @@ public static class RaceCalendar
             if (swap != null && prefs.SeasonalActivities.Where(a => a.Sport == SportType.Ride && a.InSeason(swap.Date)).MaxBy(a => a.Minutes) is { } ride)
                 swap.Ride = ride;
             if (easy.FirstOrDefault(s => s.Ride == null) is { } twist) twist.Variant = true;
-            var added = new List<(SportType Sport, WorkoutType Type, int Minutes)>();
             foreach (var s in slots.OrderBy(s => s.Date))
             {
-                int left = (s.Goal.EventDate.Date - s.Date).Days;
-                double factor = s.PostRace ? .53 : s.Phase == TrainingPhase.Taper ? (left <= 6 ? .48 : .70) : s.Light ? .73 : 1;
-                int duration = (int)Math.Floor(s.Minutes * factor);
-                if (duration < 5) continue;
-                if (IsQuality(s.Type) && duration < 15 && !s.Club) s.Type = WorkoutType.Easy;
+                int duration = (int)Math.Round(s.Minutes);
                 bool treadmill = prefs.SeasonalActivities.Any(a => a.Sport == SportType.Run && a.Indoor && a.InSeason(s.Date));
                 var workout = Describe(s, week, duration, targets[s.Goal.Id], treadmill, hu);
                 workout.ScheduledDate = s.Date;
                 workout.WeekNumber = week + 1;
                 workout.DayOfWeek = s.Day;
                 workout.Phase = s.Phase;
-                // An extra ride does not count as running load, so it never inflates the run progression.
-                if (!s.Extra) added.Add((s.Goal.SportType, s.Type, duration));
                 result[s.Goal.Id].Add(workout);
                 if (IsQuality(s.Type)) hard.Add(s.Date);
             }
-            foreach (var gr in added.Concat(trained.Select(w => (w.SportType, w.WorkoutType, w.TargetDurationMinutes ?? 45)))
-                         .Where(x => x.Item2 != WorkoutType.Race).GroupBy(x => x.Item1))
-                loads.Add(new(week, gr.Key, gr.Sum(x => x.Item3),
-                    gr.Where(x => x.Item2 == WorkoutType.Long).Select(x => x.Item3).DefaultIfEmpty().Max(),
-                    gr.Where(x => x.Item2 != WorkoutType.Long).Select(x => x.Item3).DefaultIfEmpty().Max(), gr.Count()));
         }
         foreach (var g in races)
         {
-            int minimum = RaceAdvisor.LongRange(g).MinimumRehearsal;
-            if (minimum == 0 || (g.EventDate.Date - today).Days <= 28 && g.LongestMinutes >= minimum) continue;
-            // A second race of the same sport can share its preparation, but not another sport's long sessions.
-            var best = result.Values.SelectMany(x => x).Concat(recorded).Where(w => w.SportType == g.SportType &&
-                w.WorkoutType == WorkoutType.Long && (g.EventDate.Date - w.ScheduledDate.Date).Days <= 56 &&
-                (g.EventDate.Date - w.ScheduledDate.Date).Days > TaperDays(g)).Max(w => w.TargetDurationMinutes) ?? 0;
-            if (best >= minimum) continue;
-            notes.Add(longRunNotes[g.Id] is { } advisorNote ? (races.Length > 1 ? $"{g.Name}: {advisorNote}" : advisorNote)
-                : T($"{g.Name}: the longest session before the taper is {best} min; {minimum} min is the usual rehearsal for this distance. A later race or more weekly time would help.",
-                    $"{g.Name}: a frissítés előtti leghosszabb edzés {best} perc, ennél a távnál {minimum} perc a szokásos próba. Egy későbbi verseny vagy több heti idő segítene."));
+            bool run = g.SportType == SportType.Run;
+            double pace = LongRunLadder.Pace(g, targets[g.Id].Goal, targets[g.Id].Best);
+            double minimum = LongRunLadder.Rehearsal(g, pace);
+            double already = run ? g.LongestKm ?? 0 : g.LongestMinutes ?? 0;
+            if (minimum > 0 && !((g.EventDate.Date - today).Days <= 28 && already >= minimum))
+            {
+                // A second race of the same sport can share its preparation, but not another sport's long sessions.
+                var window = result.Values.SelectMany(x => x).Concat(recorded).Where(w => w.SportType == g.SportType &&
+                    w.WorkoutType == WorkoutType.Long && (g.EventDate.Date - w.ScheduledDate.Date).Days <= 56 &&
+                    (g.EventDate.Date - w.ScheduledDate.Date).Days > TaperDays(g)).ToList();
+                double best = run ? window.Max(w => w.TargetDistanceKm) ?? 0 : window.Max(w => w.TargetDurationMinutes) ?? 0;
+                if (best < minimum)
+                    notes.Add(longRunNotes[g.Id] is { } advisorNote ? (races.Length > 1 ? $"{g.Name}: {advisorNote}" : advisorNote)
+                        : run ? T($"{g.Name}: the longest run before the taper is {best:0.#} km; at least {minimum:0.#} km is advisable for this distance. A later race or more weekly time would help.",
+                            $"{g.Name}: a frissítés előtti leghosszabb futás {best:0.#} km; ennél a távnál legalább {minimum:0.#} km-es próba ajánlott. Egy későbbi verseny vagy több heti idő segítene.")
+                        : T($"{g.Name}: the longest ride before the taper is {best:0} min; {minimum:0} min is the usual rehearsal for this distance. A later race or more weekly time would help.",
+                            $"{g.Name}: a frissítés előtti leghosszabb tekerés {best:0} perc, ennél a távnál {minimum:0} perc a szokásos próba. Egy későbbi verseny vagy több heti idő segítene."));
+            }
+            // A steep ramp is sometimes the only way to the start line; say so instead of hiding it.
+            int weeksLeft = (g.EventDate.Date - today).Days / 7;
+            var peakWeek = result[g.Id].Where(w => w.SportType == g.SportType && w.WorkoutType != WorkoutType.Race)
+                .GroupBy(w => w.WeekNumber).Select(x => x.Sum(w => w.TargetDurationMinutes ?? 0)).DefaultIfEmpty().Max();
+            if (run && weeksLeft < 16 && g.WeeklyMinutes is int usual && peakWeek > usual * 2)
+                notes.Add(T($"{g.Name}: weekly running grows from about {usual} to {peakWeek} min in {weeksLeft} weeks. That is a steep ramp: keep the easy runs truly easy, and when tired shorten them rather than the long run. A later race would allow a gentler build.",
+                    $"{g.Name}: a heti futásidő {weeksLeft} hét alatt a mostani kb. {usual} percről {peakWeek} percre nő. Ez meredek emelés: a könnyű futások maradjanak tényleg könnyűek, és ha fáradt vagy, azokat rövidítsd, ne a hosszút. Egy későbbi verseny fokozatosabb felépítést engedne."));
         }
         warnings?.AddRange(notes.Distinct());
         foreach (var list in result.Values) list.Sort((a, b) => a.ScheduledDate.CompareTo(b.ScheduledDate));
@@ -320,7 +410,7 @@ public static class RaceCalendar
         capacity = Math.Max(0, capacity);
         if (total <= capacity) return;
         var longDay = slots.FirstOrDefault(s => s.Type == WorkoutType.Long);
-        double support = slots.Where(s => s != longDay).Sum(s => Math.Min(s.Minutes, IsQuality(s.Type) ? 20 : 15));
+        double support = slots.Where(s => s != longDay).Sum(s => Math.Min(s.Minutes, 30));
         double share = slots.Count == 1 ? capacity : Math.Min(capacity * .60, Math.Max(capacity / slots.Count, capacity - support));
         double keep = longDay == null ? 0 : Math.Min(longDay.Minutes, share);
         double others = total - (longDay?.Minutes ?? 0);
@@ -370,6 +460,18 @@ public static class RaceCalendar
             w.WorkoutType = WorkoutType.Easy;
             w.TargetDurationMinutes = minutes;
             w.TargetPace = Hr(Zone.Easy, SportType.Ride);
+            if (s.TempoRide)
+            {
+                // Two steady blocks: tempo for the legs and lungs without the impact of a tempo run.
+                int block = Math.Clamp((int)(minutes * .3 / 2), 8, 20);
+                int warm = Math.Max(5, (minutes - 2 * block - 5) / 2), cool = minutes - warm - 2 * block - 5;
+                w.WorkoutType = WorkoutType.Tempo;
+                w.TargetPace = Hr(Zone.Steady, SportType.Ride);
+                w.Title = $"{ride.Name(hu)}: " + T($"tempo ride, 2 × {block} min", $"tempós tekerés, 2 × {block} perc");
+                w.Description = prefix + T($"{warm} min easy, then 2 × {block} min at a firm, steady tempo ({Hr(Zone.Steady, SportType.Ride)}) with 5 min easy spinning between, finish with {cool} min easy.",
+                    $"{warm} perc könnyű tekerés, majd 2 × {block} perc határozott, egyenletes tempó ({Hr(Zone.Steady, SportType.Ride)}), közte 5 perc laza tekerés, végül {cool} perc könnyen.");
+                return w;
+            }
             w.Title = $"{ride.Name(hu)}: " + T($"{minutes} min easy ride", $"{minutes} perc könnyű tekerés");
             w.Description = s.Extra
                 ? prefix + T($"Your usual seasonal ride on top of the runs: steady, conversational, {Hr(Zone.Easy, SportType.Ride)}. Extra endurance without the impact of running.",
@@ -396,20 +498,24 @@ public static class RaceCalendar
         if (IsQuality(s.Type))
         {
             bool sharp = s.Type == WorkoutType.Intervals, threshold = s.Method == TrainingMethodology.Threshold;
-            var zone = sharp ? Zone.Interval : threshold ? Zone.Threshold : Zone.RaceRhythm;
             bool longRace = t.RaceKm >= (run ? 21 : 100);
-            int reps = duration < 28 || s.Phase is TrainingPhase.Base or TrainingPhase.Taper ? 2 : 3 + (sharp && week % 2 == 0 ? 1 : 0);
-            int warm = Math.Clamp(duration / 5, 6, 15), rest = duration < 25 ? 1 : sharp ? 3 : 2;
-            double share = s.Phase == TrainingPhase.Taper ? .12 : sharp ? .18 : threshold ? .34 : longRace ? .35 : .26;
-            int work = Math.Clamp((int)(duration * share / reps), 1, sharp ? 3 : threshold ? 10 : longRace ? 15 : 8);
-            int easy = Math.Max(5, duration - warm - reps * work - (reps - 1) * rest);
+            // Tempo days alternate: a classic tempo run (comfortably hard) most weeks, race pace in the others (every other week near the race).
+            bool tempoRun = !sharp && !threshold && (s.Phase == TrainingPhase.Peak ? week % 2 == 1 : week % 4 != 2);
+            var zone = sharp ? Zone.Interval : threshold || tempoRun ? Zone.Threshold : Zone.RaceRhythm;
+            int reps = s.Phase is TrainingPhase.Base or TrainingPhase.Taper ? 2 : 3 + (sharp && week % 2 == 0 ? 1 : 0);
+            int rest = sharp ? 3 : 2;
+            double share = s.Phase == TrainingPhase.Taper ? .12 : sharp ? .18 : threshold ? .34 : tempoRun ? .32 : longRace ? .45 : .30;
+            int work = Math.Clamp((int)(duration * share / reps), 1, sharp ? 3 : threshold ? 10 : tempoRun ? 12 : longRace ? 20 : 8);
+            int remaining = duration - reps * work - (reps - 1) * rest;
+            int warm = Math.Max(3, Math.Min(20, remaining / 2)), easy = remaining - warm;
             string? pace = run && t.Goal is { } goal ? TrainingTargets.PaceText(TrainingTargets.PaceRange(zone, goal, t.RaceKm, t.Best)) : null;
             w.TargetPace = pace ?? (run ? null : Hr(zone, sport));
-            var name = sharp ? T("Intervals", "Intervallum") : threshold ? T("Threshold", "Küszöbtempó") : run ? T("Race pace", "Versenytempó") : T("Race effort", "Versenyiram");
+            var name = sharp ? T("Intervals", "Intervallum") : threshold ? T("Threshold", "Küszöbtempó") : !run ? T("Tempo ride", "Tempós tekerés")
+                : tempoRun ? T("Tempo run", "Tempófutás") : T("Race pace", "Versenytempó");
             w.Title = $"{name}: {reps} × {work} " + T("min", "perc");
             var effort = pace != null ? T($"at {pace} ({Hr(zone, sport)})", $"{pace} tempóban ({Hr(zone, sport)})") : $"({Hr(zone, sport)})";
             w.Description = prefix + T($"{warm} min easy warm-up, then {reps} × {work} min {effort}, {rest} min easy jog between. Finish with {easy} min easy.",
-                $"{warm} perc könnyű bemelegítés, majd {reps} × {work} perc {effort}, közte {rest} perc kocogás. Végül {easy} perc levezetés.");
+                $"{warm} perc könnyű bemelegítés, majd {reps} × {work} perc {effort}, közte {rest} perc kocogás. Végül {easy} perc könnyen.");
             if (!run) w.Description = w.Description.Replace(T("jog", "kocogás"), T("spin", "könnyű tekerés"));
             return w;
         }
@@ -429,6 +535,7 @@ public static class RaceCalendar
             (WorkoutType.Long, _, true) => T("Familiar flat route; don't test yourself.", "Ismerős, sík útvonal; ne teszteld magad."),
             (WorkoutType.Long, _, false) => T("Eat and drink every 20–30 minutes; on climbs shift early and keep it easy.", "20–30 percenként egyél-igyál; emelkedőn válts időben, maradjon könnyű."),
             (WorkoutType.Recovery, _, _) => T("Very light; stop early if tired.", "Nagyon könnyen; ha fáradt vagy, fejezd be korábban."),
+            _ when s.AerobicSupport && s.TempoFinish => T("Relaxed at first; speed up only for the finish.", "Eleinte lazán, csak a végén gyorsíts."),
             _ when s.AerobicSupport => T("Steady and relaxed, no tempo.", "Egyenletesen, lazán, tempózás nélkül."),
             (_, _, true) => T("You should be able to chat the whole way.", "Végig tudj beszélgetni közben."),
             _ => T("Smooth pedalling, no chasing average speed.", "Egyenletes pedálozás, ne az átlagsebességet hajtsd.")
@@ -453,23 +560,40 @@ public static class RaceCalendar
         {
             var range = TrainingTargets.PaceRange(kind.Item1, goal, t.RaceKm, t.Best);
             double mid = (range.Fast + range.Slow) / 2;
-            // Round down to half kilometres so the session never exceeds its planned minutes or the weekly limit.
-            double km = Math.Max(2, Math.Floor(duration * 60 / mid * 2) / 2);
+            // Long runs keep the ladder's exact distance; other runs round down to half kilometres but never below 30 minutes.
+            double km = s.Type == WorkoutType.Long && s.Km > 0 ? s.Km : Math.Max(2, Math.Floor(duration * 60 / mid * 2) / 2);
+            if (s.Type != WorkoutType.Long && km * mid / 60 < 29.5) km = Math.Ceiling(30 * 60 / mid * 2) / 2;
             int minutes = (int)Math.Round(km * mid / 60);
             w.TargetDistanceKm = km;
             w.TargetDurationMinutes = minutes;
             w.TargetPace = TrainingTargets.PaceText(range);
             var culture = CultureInfo.GetCultureInfo(hu ? "hu-HU" : "en-GB");
             string distance = km.ToString("0.#", culture);
+            string racePace = TrainingTargets.PaceText(TrainingTargets.PaceRange(Zone.RaceRhythm, goal, t.RaceKm, t.Best));
             w.Title = T($"{distance} km {kind.Item2} run", $"{distance} km {kind.Item2} futás");
-            if (s.Type == WorkoutType.Long && s.Phase == TrainingPhase.Peak && week % 2 == 0 && km >= 12)
+            if (s.Type == WorkoutType.Long && s.FinishKm > 0)
             {
-                double fast = Math.Max(2, Math.Round(km * .2));
-                extra = T($" Run the last {fast:0} km at race pace ({TrainingTargets.PaceText(TrainingTargets.PaceRange(Zone.RaceRhythm, goal, t.RaceKm, t.Best))}).",
-                    $" Az utolsó {fast:0} km-t versenytempóban fusd ({TrainingTargets.PaceText(TrainingTargets.PaceRange(Zone.RaceRhythm, goal, t.RaceKm, t.Best))}).");
+                w.Title += T($" · last {s.FinishKm:0} km at race pace", $" · {s.FinishKm:0} km versenytempó");
+                extra = T($" Run the last {s.FinishKm:0} km at race pace ({racePace}).", $" Az utolsó {s.FinishKm:0} km-t versenytempóban fusd ({racePace}).");
+            }
+            else if (s.TempoFinish)
+            {
+                int finish = Math.Clamp((int)Math.Round(minutes * .25 / 5) * 5, 10, 20);
+                var finishZone = t.RaceKm >= 21 ? Zone.RaceRhythm : Zone.Steady;
+                w.WorkoutType = WorkoutType.Tempo;
+                w.Title += T(", tempo finish", ", tempós befejezéssel");
+                extra = T($" Run the last {finish} min at {TrainingTargets.PaceText(TrainingTargets.PaceRange(finishZone, goal, t.RaceKm, t.Best))} ({Hr(finishZone, sport)}).",
+                    $" Az utolsó {finish} percet {TrainingTargets.PaceText(TrainingTargets.PaceRange(finishZone, goal, t.RaceKm, t.Best))} tempóban fusd ({Hr(finishZone, sport)}).");
             }
             w.Description = prefix + T($"{distance} km at {w.TargetPace} (about {minutes} min), {Hr(kind.Item1, sport)}.",
                 $"{distance} km {w.TargetPace} tempóban (kb. {minutes} perc), {Hr(kind.Item1, sport)}.") + extra + " " + tip;
+        }
+        else if (s.Type == WorkoutType.Long && s.Km > 0)
+        {
+            string distance = s.Km.ToString("0.#", CultureInfo.GetCultureInfo(hu ? "hu-HU" : "en-GB"));
+            w.TargetDistanceKm = s.Km;
+            w.Title = T($"{distance} km long run", $"{distance} km hosszú futás");
+            w.Description = prefix + T($"{distance} km, about {duration} min, ", $"{distance} km, kb. {duration} perc, ") + Hr(kind.Item1, sport) + "." + extra + " " + tip;
         }
         else
         {
