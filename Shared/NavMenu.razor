@@ -1,22 +1,23 @@
 @inject LocalizationService L
 
-<div class="top-row ps-3 navbar navbar-dark">
-    <div class="container-fluid">
-        <a class="navbar-brand" href=""><svg width="30" height="28" viewBox="0 0 30 28" fill="none" aria-hidden="true"><path d="M2 23 12 5h6L8 23zm12 0L24 5h5L19 23z" fill="currentColor"/></svg> TrainerApp</a>
-        <button type="button" aria-label="@(Hu ? "Navigáció" : "Navigation")" class="navbar-toggler" aria-expanded="@(!collapsed)" aria-controls="app-navigation" @onclick="() => collapsed = !collapsed">
-            <span class="navbar-toggler-icon"></span>
+<header class="masthead">
+    <div class="masthead-inner">
+        <BrandMark />
+        <button type="button" aria-label="@(Hu ? "Navigáció" : "Navigation")" class="menu-toggle" aria-expanded="@(collapsed ? "false" : "true")" aria-controls="app-navigation" @onclick="() => collapsed = !collapsed">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="@(collapsed ? "M3 7h18M3 12h18M3 17h18" : "m5 5 14 14m0-14L5 19")"/></svg>
         </button>
+        <div id="app-navigation" class="main-links @(collapsed ? "" : "expanded")" @onclick="() => collapsed = true">
+            <AppMenuLinks Hu="Hu" SignedIn="IsLoggedIn" />
+        </div>
+        @ChildContent
     </div>
-</div>
-<div id="app-navigation" class="@(collapsed ? "collapse" : "") nav-scrollable" @onclick="() => collapsed = true">
-    <AppMenuLinks Hu="Hu" SignedIn="IsLoggedIn" />
-    @if (IsGenerating) { <span role="status" class="text-light px-3">@(Hu ? "Terv készül…" : "Preparing plan…")</span> }
-</div>
-<SectionOutlet SectionName="planning-navigation" />
+    @if (IsGenerating) { <span role="status">@(Hu ? "Terv készül…" : "Preparing plan…")</span> }
+</header>
 
 @code {
     [Parameter] public bool IsLoggedIn { get; set; }
     [Parameter] public bool IsGenerating { get; set; }
+    [Parameter] public RenderFragment? ChildContent { get; set; }
     private bool collapsed = true;
     private bool Hu => L.CurrentLanguage == "hu";
 }

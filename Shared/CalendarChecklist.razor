@@ -1,8 +1,19 @@
 @inject LocalizationService L
 
 <section class="setup-checklist" aria-labelledby="setup-title">
-    <h2 id="setup-title">@T("Set up your training week", "Állítsd össze az edzéshetedet")</h2>
-    <p>@T("Once you save your plan, this page opens on the current week.", "A terv mentése után itt mindig az aktuális edzésheted nyílik meg.")</p>
+    <header class="setup-cover">
+        <div class="setup-story">
+            <h2 id="setup-title">@T("Your road to race day", "Út a versenynapig")</h2>
+            <p>@T("Bring your training history, choose a race, and build a week that fits your life.", "Az edzésmúltadból és a célodból olyan naptár készül, amely a saját hetedhez igazodik.")</p>
+        </div>
+        <div class="cover-track" aria-hidden="true"></div>
+        <div class="setup-progress">
+            <strong>@T($"{Next} of {Steps.Length} steps complete", $"{Steps.Length} lépésből {Next} kész")</strong>
+            <div aria-hidden="true">@for (var i = 0; i < Steps.Length; i++) { <i class="@(i < Next ? "filled" : "")"></i> }</div>
+        </div>
+    </header>
+    <div class="setup-sequence">
+    <h3>@T("Set up your calendar", "A naptár összeállítása")</h3>
     <ol>
         @foreach (var (title, detail, i) in Steps.Select((s, i) => (s.Title, s.Detail, i)))
         {
@@ -18,6 +29,7 @@
             </li>
         }
     </ol>
+    </div>
 </section>
 
 @code {
@@ -31,11 +43,11 @@
         (T("Set a race goal", "Versenycél megadása"), Setup.Race is { } g ? $"{g.Name} · {g.EventDate:yyyy-MM-dd}" : T("Choose the sport, distance and race day.", "Válassz sportágat, távot és versenynapot.")),
         (T("Confirm your training history", "Edzésmúlt megerősítése"), T("Check your usual week and longest session, or enter them yourself.", "Ellenőrizd a szokásos hetedet és a leghosszabb edzésedet, vagy add meg őket kézzel.")),
         (T("Set your weekly availability", "Heti beosztás megadása"), T("Choose training days and the time you can set aside.", "Jelöld meg az edzésnapokat és a rájuk szánható időt.")),
-        (T("Choose a method and build the calendar", "Edzésmódszer választása és naptárkészítés"), T("Compare the recommendation and alternatives before saving.", "Mentés előtt nézd meg az ajánlott módszert és az alternatívákat."))
+        (T("Choose a training method", "Edzésmódszer választása"), T("Compare the methods, then save your calendar.", "Hasonlítsd össze a módszereket, majd mentsd el a naptáradat."))
     ];
     private RenderFragment Row(int i, string title, string detail, string status) => __builder =>
     {
         <span class="step-number" aria-hidden="true">@(i < Next ? "✓" : (i + 1).ToString())</span>
-        <span class="step-copy"><small>@status</small><strong>@title</strong><span>@detail</span></span>
+        <span class="step-copy"><small>@status</small> <strong>@title</strong> <span>@detail</span></span>
     };
 }

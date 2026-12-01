@@ -11,7 +11,9 @@
 
 <div class="diary calendar-page" lang="@L.CurrentLanguage">
     <header class="diary-heading">
-        <h1>@T("Training calendar", "Edzésnaptár")</h1>
+        <div><h1>@T("Training calendar", "Edzésnaptár")</h1>
+            @if (plans.Count > 0) { <p>@T("Open a session to see its purpose and targets.", "Az edzés célját és leírását a Részletek alatt találod.")</p> }
+        </div>
         @if (plans.Count>0){<a class="diary-link" href="@($"{new Uri(Nav.Uri).PathAndQuery}#season")">@T("Season & coaching notes","Teljes időszak és edzői magyarázat") ↓</a>}
     </header>
     @if (Session.IsLoggedIn && Connected == "1") { <ConnectionReceipt /> }
@@ -127,7 +129,8 @@
                     <h3>
                         <time datetime="@IsoDate(day)" aria-current="@(isToday ? "date" : null)">
                             <span>@DateLabel(day, "dddd", "dddd")</span>
-                            <span>@DateLabel(day, "d MMM", "MMM d.")</span>
+                            <strong>@day.Day</strong>
+                            <span>@DateLabel(day, "MMM", "MMM")</span>
                         </time>
                         @if (isToday)
                         {

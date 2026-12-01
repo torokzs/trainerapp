@@ -7,15 +7,18 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>@Model.T("Account", "Fiók") — TrainerApp</title>
-    <link rel="stylesheet" href="/css/bootstrap/bootstrap.min.css" />
-    <link rel="stylesheet" href="/css/site.css" />
+    <link rel="icon" type="image/svg+xml" href="~/art/brand.svg" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/bootstrap/bootstrap.min.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/site.css" asp-append-version="true" />
 </head>
 <body>
-    <div class="account-menu">
+    <header class="masthead"><div class="masthead-inner standalone-menu">
+        <component type="typeof(TrainerApp.Shared.BrandMark)" render-mode="Static" />
         <component type="typeof(TrainerApp.Shared.AppMenuLinks)" render-mode="Static" param-Hu="Model.Hu" param-SignedIn="true" />
-    </div>
-    <main class="container py-4">
+    </div></header>
+    <main class="workspace content diary settings-page">
         <h1>@Model.T("Account", "Fiók")</h1>
+        <section class="settings-section">
         <p>@Model.T("Signed in with Strava", "Stravával bejelentkezve")@(!string.IsNullOrEmpty(Model.Name) ? $" · {Model.Name}" : "")</p>
         <p>@Model.T("Signing out or switching accounts keeps your diary and does not revoke Strava access. To choose another athlete, you may need to sign out on strava.com first.",
             "A kijelentkezés és a fiókváltás megtartja a naplódat és a Strava-kapcsolatot. Másik sportoló választásához szükség lehet kijelentkezésre a strava.com oldalon is.")</p>
@@ -23,7 +26,7 @@
             <form method="post" asp-page-handler="Logout"><button class="btn btn-outline-dark">@Model.T("Sign out", "Kijelentkezés")</button></form>
             <form method="post" asp-page-handler="Switch"><button class="btn btn-outline-dark">@Model.T("Switch account", "Fiókváltás")</button></form>
         </div>
-        <hr class="my-4" />
+        </section><section class="settings-section sensitive">
         <h2>@Model.T("Disconnect and delete", "Leválasztás és törlés")</h2>
         <p>@Model.T("This revokes this athlete’s Strava authorization, signs out every TrainerApp session for this athlete, and permanently deletes their local account, goals, plans, workouts and any previously imported activities. Activities on Strava are not deleted.",
             "Ez visszavonja a sportoló Strava-engedélyét, minden eszközön kijelentkezteti a TrainerAppból, végleg törli a helyi fiókját, céljait, terveit, edzéseit és a korábban importált tevékenységeit. A Straván tárolt tevékenységek nem törlődnek.")</p>
@@ -38,6 +41,7 @@
             </div>
             <button class="btn btn-outline-danger">@Model.T("Revoke access and delete my data", "Hozzáférés visszavonása és adataim törlése")</button>
         </form>
+        </section>
     </main>
 </body>
 </html>

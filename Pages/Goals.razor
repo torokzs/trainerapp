@@ -18,8 +18,7 @@
 </header>
 @if (!Session.IsLoggedIn)
 {
-    <p>@L["PleaseConnect"]</p>
-    <StravaConnect />
+    <SignInPanel Text="@T("Sign in to enter your race and compare methods for your training history.", "Jelentkezz be, hogy megadd a versenyedet, és az edzésmúltadhoz illő módszert válassz.")" />
 }
 else
 {

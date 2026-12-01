@@ -4,13 +4,13 @@
   "description": "AI-powered training plan generator for runners and cyclists, integrated with Strava",
   "icons": [
     {
-      "src": "favicon.png",
-      "sizes": "64x64",
-      "type": "image/png"
+      "src": "art/brand.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
     }
   ],
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#ffffff",
-  "theme_color": "#0d6efd"
+  "background_color": "#f6f5f1",
+  "theme_color": "#202327"
 }

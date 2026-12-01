@@ -15,25 +15,15 @@
 else
 {
     <div class="page">
-        <div class="sidebar">
-            <NavMenu IsLoggedIn="@Session.IsLoggedIn" IsGenerating="@Session.IsGeneratingPlan" />
-        </div>
-        <main>
-            <div class="top-row auth px-3">
-                <nav aria-label="@(Hu ? "Nyelv" : "Language")" class="d-flex gap-2">
+        <NavMenu IsLoggedIn="@Session.IsLoggedIn" IsGenerating="@Session.IsGeneratingPlan">
+                <nav aria-label="@(Hu ? "Nyelv" : "Language")" class="language-switch">
                     <a href="@LanguageLink("en")" target="_top" lang="en" aria-current="@(Hu ? null : "true")">EN</a>
                     <a href="@LanguageLink("hu")" target="_top" lang="hu" aria-current="@(Hu ? "true" : null)">HU</a>
                 </nav>
-                @if (Session.IsLoggedIn)
-                {
-                    <a href="/account" target="_top" class="account-link">@(Hu ? "Fiók" : "Account")@(!string.IsNullOrEmpty(Session.UserName) ? $" · {Session.UserName}" : "")</a>
-                }
-                else
-                {
-                    <StravaConnect />
-                }
-            </div>
-            <article class="content px-4" @key="Session.CurrentUserId">
+        </NavMenu>
+        <main id="main-content">
+            <article class="content workspace" @key="Session.CurrentUserId">
+                <SectionOutlet SectionName="planning-navigation" />
                 @if (sessionEnded && !Session.IsLoggedIn)
                 {
                     <p class="alert alert-info" role="status">@(Hu ? "A munkameneted véget ért. A folytatáshoz kapcsolódj újra a Stravához." : "Your session ended. Reconnect with Strava to continue.")</p>

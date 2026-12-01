@@ -1,12 +1,14 @@
-@import url('open-iconic/font/css/open-iconic-bootstrap.min.css');
-
 :root {
-    --diary-paper: #f2f6f8;
-    --diary-ink: #172f42;
-    --diary-muted: #475f6d;
-    --diary-teal: #086357;
-    --diary-mint: #e4f2ee;
-    --diary-rule: #c6d5da;
+    --diary-paper: #f6f5f1;
+    --diary-ink: #202327;
+    --diary-muted: #535b60;
+    --diary-teal: #225d54;
+    --diary-mint: #e6f1e9;
+    --diary-rule: #d7dad4;
+    --track: #ff815b;
+    --surface: #fff;
+    --corner: 1.15rem;
+    --inset: clamp(1rem, 3.8vw, 4.5rem);
 }
 
 html, body {
@@ -30,10 +32,20 @@ a, .btn-link {
 }
 
 .content {
-    padding-top: 1.1rem;
+    padding-top: clamp(1.3rem, 3.2vw, 3.25rem);
     padding-bottom: 3rem;
     min-width: 0;
 }
+.workspace, .masthead-inner { width: min(100%, 96rem); margin-inline: auto; padding-inline: var(--inset); }
+.masthead { background: white; border-bottom: 1px solid var(--diary-rule); }
+.masthead-inner { display: flex; align-items: center; gap: clamp(.85rem,2.4vw,2.8rem); min-height: 4.75rem; }
+.brand-mark { display: inline-flex; gap: .55rem; align-items: center; text-decoration: none; color: var(--diary-ink); font-size: 1.3rem; font-weight: 780; letter-spacing: -.04em; }
+.brand-mark:hover { color: var(--diary-ink); }
+.main-links { flex: 1; }
+.menu-toggle { display: none; }
+.language-switch { margin-inline-start: auto; display: flex; align-items: center; background: var(--diary-paper); border-radius: 2rem; padding: 3px; }
+.language-switch a { display: grid; place-items: center; min-width: 2.45rem; height: 2.45rem; font-size: .82rem; font-weight: 680; text-decoration: none; color: var(--diary-muted); border-radius: 2rem; }
+.language-switch a[aria-current] { background: white; color: var(--diary-ink); box-shadow: 0 1px 3px #20232724; }
 
 .page main {
     min-width: 0;
@@ -43,6 +55,8 @@ a, .btn-link {
     outline: 3px solid #0065ad;
     outline-offset: 3px;
 }
+/* Blazor places reading focus on the title after navigation, not on a control. */
+h1[tabindex="-1"]:focus { outline: none; }
 
 .valid.modified:not([type=checkbox]) {
     outline: 1px solid #26b050;
@@ -92,9 +106,8 @@ a, .btn-link {
     overflow-wrap: anywhere;
 }
 
-.today-page { max-width: 62rem; }
 .diary h1, .content > h1 {
-    font-weight: 720;
+    font-weight: 760;
     letter-spacing: -.035em;
     font-size: clamp(2rem, 1.65rem + 1.8vw, 3.25rem);
     line-height: 1.08;
@@ -109,30 +122,44 @@ a, .btn-link {
     margin: .5rem 0 1.5rem;
 }
 .diary-heading h1 { margin: 0; }
-.app-menu { display: flex; flex-direction: column; padding: .8rem; gap: .25rem; }
-.app-menu a { display: flex; gap: .85rem; align-items: center; min-height: 46px; padding: .6rem .8rem; color: #e2edf1; border-radius: .4rem; text-decoration: none; line-height: 1.25; }
-.app-menu a:hover { background: #29485d; color: white; }
-.app-menu a[aria-current="page"] { color: white; background: #314e62; font-weight: 700; }
-.app-menu a:focus-visible { outline-color: #b6ec8e; }
-.app-menu .oi { width: 1.1rem; text-align: center; flex: none; }
-.account-menu { background: var(--diary-ink); }
-.account-menu .app-menu { flex-direction: row; flex-wrap: wrap; max-width: 84rem; margin-inline: auto; }
-.setup-checklist { max-width: 45rem; }
-.setup-checklist h2 { font-size: clamp(1.3rem, 3cqi, 1.7rem); margin: 0 0 .4rem; }
-.setup-checklist > p { color: var(--diary-muted); margin-bottom: 1.25rem; }
-.setup-checklist ol { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--diary-rule); }
-.setup-checklist li { border-bottom: 1px solid var(--diary-rule); }
-.setup-checklist li > :is(a, div) { display: flex; align-items: center; gap: clamp(.55rem,2cqi,1rem); padding: .85rem .75rem; min-height: 4.5rem; color: var(--diary-ink); text-decoration: none; }
+.diary-heading p { max-width: 64ch; margin: .55rem 0 0; color: var(--diary-muted); }
+.diary-heading .diary-link { border-radius: .65rem; padding: .7rem 1rem; text-decoration: none; background: white; border: 1px solid var(--diary-rule); color: var(--diary-ink); }
+.diary-heading .diary-link:hover { border-color: var(--diary-ink); }
+.app-menu { display: flex; flex-wrap: wrap; gap: .2rem; }
+.app-menu a { display: flex; gap: .48rem; align-items: center; min-height: 44px; padding: .55rem .85rem; color: var(--diary-muted); font-weight: 580; font-size: .94rem; border-radius: 2rem; text-decoration: none; line-height: 1.25; }
+.app-menu svg { flex: none; }
+.app-menu a:hover, .menu-toggle:hover { background: var(--diary-paper); color: var(--diary-ink); }
+.app-menu a[aria-current="page"] { color: white; background: var(--diary-ink); }
+.setup-checklist { display: grid; grid-template-columns: minmax(0, .9fr) minmax(0,1.1fr); align-items: stretch; gap: clamp(1rem,2.6cqi,2.5rem); }
+.setup-cover { display: flex; flex-direction: column; overflow: hidden; background: var(--diary-ink); color: white; border-radius: var(--corner); }
+.setup-story, .setup-progress { padding: clamp(1.5rem,3cqi,3rem); }
+.setup-story { padding-bottom: 0; }
+.setup-story h2 { margin: 0; max-width: 13ch; text-wrap: balance; font-size: clamp(2.15rem,4.7cqi,4.5rem); line-height: 1.02; letter-spacing: -.04em; }
+.setup-story p { margin: 1rem 0 0; max-width: 36ch; color: #d9dcd7; }
+.cover-track { flex: 1; min-height: 12rem; margin-block: .6rem; background: url('../art/track.svg') center / cover no-repeat; }
+.setup-progress { padding-top: .5rem; font-variant-numeric: tabular-nums; }
+.setup-progress strong { font-size: .9rem; }
+.setup-progress div { display: flex; gap: .4rem; margin-top: .7rem; }
+.setup-progress i { flex: 1; background: #62676a; height: .28rem; border-radius: 1rem; }
+.setup-progress .filled { background: var(--track); }
+.setup-sequence { padding: clamp(1.1rem,2.4cqi,2.4rem); background: white; border: 1px solid var(--diary-rule); border-radius: var(--corner); }
+.setup-sequence h3 { margin: 0 0 1rem; font-weight: 700; font-size: clamp(1.25rem,2cqi,1.65rem); letter-spacing: -.025em; }
+.setup-checklist ol { list-style: none; margin: 0; padding: 0; }
+.setup-checklist li + li { border-top: 1px solid var(--diary-rule); }
+.setup-checklist li.next, .setup-checklist li.next + li { border-color: transparent; }
+.setup-checklist li > :is(a, div) { display: flex; align-items: center; gap: clamp(.65rem,1.3cqi,1.1rem); padding: .85rem .25rem; min-height: 4.65rem; color: var(--diary-ink); text-decoration: none; }
 .setup-checklist li > a:hover .step-copy strong { text-decoration: underline; }
-.setup-checklist .next { background: var(--diary-ink); border-radius: .5rem; }
-.setup-checklist .next a { color: white; }
-.step-number { display: grid; place-items: center; width: 2rem; height: 2rem; flex: none; border: 1px solid #79919b; border-radius: 50%; font-variant-numeric: tabular-nums; }
-.next .step-number { background: #c8eda9; color: var(--diary-ink); border-color: transparent; font-weight: 700; }
+.setup-checklist .next { background: #ffdfce; border-radius: .8rem; }
+.setup-checklist .next a { padding-inline: .85rem; }
+.step-number { display: grid; place-items: center; width: 2rem; height: 2rem; flex: none; border: 1px solid var(--diary-rule); border-radius: 50%; font-weight: 600; font-variant-numeric: tabular-nums; }
+.next .step-number { background: var(--diary-ink); color: white; border-color: transparent; }
 .done .step-number { background: var(--diary-mint); color: var(--diary-teal); }
 .step-copy { display: grid; gap: .15rem; }
 .step-copy strong { font-size: 1.08rem; }
 .step-copy small, .step-copy > span { color: var(--diary-muted); }
-.next .step-copy small, .next .step-copy > span { color: #d3e2ea; }
+.step-copy small { font-size: .77rem; font-weight: 650; }
+.step-copy > span { font-size: .9rem; }
+.next .step-copy small { color: #824023; }
 .step-action { margin-inline-start: auto; font-size: 1.3rem; }
 .diary-heading time, .diary-note, .session-goal, .day-off { color: var(--diary-muted); }
 .diary-intro {
@@ -166,11 +193,13 @@ a, .btn-link {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    background: var(--diary-teal);
+    background: var(--diary-ink);
+    border-color: var(--diary-ink);
+    border-radius: .7rem;
     color: white;
     text-decoration: none;
 }
-.diary-button:hover { background: #103f38; color: white; }
+.diary-button:hover { background: #374246; color: white; }
 .diary-link {
     display: inline-block;
     min-height: 2.75rem;
@@ -236,8 +265,8 @@ a, .btn-link {
     gap: 1rem 2rem;
 }
 .calendar-controls {
-    padding: 1rem 0;
-    border-block: 1px solid var(--diary-rule);
+    padding: 1rem clamp(1rem,2cqi,2rem);
+    border: 1px solid var(--diary-rule); border-radius: var(--corner); background: white;
 }
 .goal-filter { flex: 1 1 15rem; min-width: 0; max-width: 26rem; }
 .goal-filter label, .plan-progress label { font-weight: 650; }
@@ -257,10 +286,10 @@ a, .btn-link {
     height: .65rem;
     accent-color: var(--diary-teal);
 }
-.week-toolbar { margin: 1.5rem 0 1rem; }
+.week-toolbar { margin: 1.8rem 0 .25rem; }
 .week-toolbar h2 { margin: 0; font-size: clamp(1.25rem, 3.4cqi, 1.8rem); }
 .week-toolbar nav { display: flex; flex-wrap: wrap; gap: .35rem; }
-.week-focus { max-width: 70ch; margin: .45rem 0 1rem; color: var(--diary-ink); }
+.week-focus { padding: .7rem 1rem; border-radius: .7rem; margin: .45rem 0 1rem; background: #e8eee8; color: #233d35; }
 .week-toolbar button, .diary-button.secondary {
     color: var(--diary-ink);
     border-color: #81958c;
@@ -287,6 +316,7 @@ a, .btn-link {
 .agenda-day time { display: grid; gap: .15rem; }
 .agenda-day time span:first-child { font-weight: 700; }
 .agenda-day time span:last-child { color: var(--diary-muted); font-weight: 450; }
+.agenda-day time strong { font-size: 1.9rem; line-height: 1.08; font-weight: 680; letter-spacing: -.035em; font-variant-numeric: tabular-nums; }
 .agenda-day h3 small { display: inline-block; margin-top: .3rem; color: var(--diary-teal); font-weight: 700; }
 .agenda-session, .day-off {
     grid-column: 2;
@@ -380,26 +410,26 @@ a, .btn-link {
 
     .agenda-day { display: block; min-height: 15rem; padding: .8rem .65rem; border-block-end: 0; }
     .agenda-day + .agenda-day { border-inline-start: 1px solid var(--diary-rule); }
-    .agenda-day h3 { min-height: 5rem; border-block-end: 1px solid var(--diary-rule); margin-bottom: .8rem; }
+    .agenda-day h3 { position: relative; min-height: 5.2rem; border-block-end: 1px solid var(--diary-rule); margin-bottom: .8rem; }
+    .agenda-day h3 small { position: absolute; right: 0; top: 1.35rem; }
     .current-day { background: #edf4ee; }
     .agenda-session + .agenda-session { margin-top: .85rem; }
 }
 
-.planner-page { max-width: 60rem; }
+.planner-page { max-width: 64rem; }
 .planner-heading { margin: clamp(.5rem, 3cqi, 2rem) 0 1.25rem; }
 .planner-heading h1 { max-width: 25ch; margin: 0; text-wrap: balance; }
 .planner-heading p { color: var(--diary-muted); font-weight: 550; margin: .55rem 0 0; }
 .planner-heading p span { padding-inline: .35rem; color: #6d8491; }
-.step-nav { padding: .75rem; border-top: 1px solid #395164; }
-.step-nav ol { display: grid; gap: .3rem; list-style: none; padding: 0; margin: 0; }
-.step-nav button { display: flex; align-items: center; gap: .7rem; width: 100%; min-height: 46px; border: 0; background: transparent; color: #f2f8fc; border-radius: .55rem; padding: .5rem .85rem; text-align: start; font: inherit; }
-.step-nav button:disabled { color: #b3c5d0; }
-.step-nav button:enabled:hover { background: #29485d; }
-.step-nav button:focus-visible { outline-color: #b6ec8e; }
-.step-nav b { display: grid; place-content: center; width: 1.55rem; height: 1.55rem; border: 1px solid #78909f; border-radius: 50%; font-size: .8rem; }
-.step-nav .current button { color: #172f42; background: #c8eda9; font-weight: 750; }
-.step-nav .current b { background: #172f42; color: white; border-color: transparent; }
-.step-nav .past b { color: #d3efba; border-color: #749680; }
+.step-nav { max-width: 64rem; margin: 0 auto 1.65rem; border-bottom: 1px solid var(--diary-rule); background: var(--diary-paper); }
+.step-nav ol { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: .35rem; padding: 0; margin: 0; list-style: none; }
+.step-nav button { display: flex; align-items: center; justify-content: center; gap: .6rem; width: 100%; min-height: 48px; border: 0; background: transparent; color: var(--diary-ink); font: inherit; }
+.step-nav button:disabled { color: var(--diary-muted); }
+.step-nav button:enabled:hover { background: white; }
+.step-nav b { display: grid; place-content: center; width: 1.55rem; height: 1.55rem; border: 1px solid #9fa6a2; border-radius: 50%; font-size: .8rem; }
+.step-nav .current button { box-shadow: inset 0 -3px var(--track); color: var(--diary-ink); font-weight: 750; }
+.step-nav .current b { background: var(--diary-ink); color: white; border-color: transparent; }
+.step-nav .past b { color: var(--diary-teal); background: var(--diary-mint); border-color: transparent; }
 .planner-sheet { background: white; border: 1px solid var(--diary-rule); border-radius: .85rem; padding: clamp(1rem, 3.5cqi, 2.2rem); margin-block: 0 1.5rem; }
 .planner-sheet > fieldset:first-child { margin-top: 0; }
 .distance-picker, .day-picker { display: flex; flex-wrap: wrap; gap: .35rem; margin: .2rem 0 1.1rem; }
@@ -419,18 +449,31 @@ a, .btn-link {
 .workout-key.compact svg { width: 6rem; height: 2rem; }
 .session-sheet .workout-key svg { color: #b6ec8e; }
 #season, .week-toolbar h2 { scroll-margin-top: 4.5rem; }
-.calendar-page .week-agenda { background: white; border-radius: .65rem; }
+.calendar-page .week-agenda { background: white; border: 1px solid var(--diary-rule); border-radius: var(--corner); }
+.week-agenda .agenda-day:first-child { border-start-start-radius: var(--corner); }
+.week-agenda .agenda-day:last-child { border-end-end-radius: var(--corner); }
+.agenda-day.current-day { background: #fff1e9; }
+.agenda-day.current-day h3 small { background: var(--diary-ink); color: white; border-radius: 1rem; padding: .18rem .55rem; font-size: .73rem; }
+.session-kind { display: inline-block; line-height: 1.25; padding: .3rem .5rem; border-radius: .4rem; background: var(--diary-mint); }
+.session-kind:is(.intervals,.tempo) { background: #f9e3ce; }
+.session-kind:is(.long,.race) { color: #4a4081; background: #eae6f5; }
+.session-kind:is(.rest,.recovery) { background: #f1f1ec; }
 .calendar-page .agenda-day { padding-inline: .75rem; }
 @media(max-width:640.98px) {
     .step-nav { padding: .35rem .45rem .5rem; }
     .step-nav ol { grid-template-columns: repeat(4,minmax(0,1fr)); gap: .15rem; }
     .step-nav button { flex-direction: column; justify-content: center; gap: .15rem; padding: .3rem .1rem; font-size: .8rem; }
-    .page:has(.step-nav) .sidebar { position: sticky; inset-block-start: 0; z-index: 3; max-height: 65dvh; overflow-y: auto; }
+    .step-nav { position: sticky; inset-block-start: 0; z-index: 3; }
     .planner-page :is(h1,[role=alert],input,select,button) { scroll-margin-top: 8rem; }
     .page .content { padding-inline: .9rem !important; }
     .day-picker label { padding-inline: .55rem; }
 }
-.planner-sheet fieldset { border: 0; border-top: 1px solid var(--diary-rule); padding: 1rem 0; background: transparent; }
+.planner-sheet fieldset { border: 0; padding: 1rem 0; background: transparent; }
+.planner-sheet { border-radius: var(--corner); box-shadow: 0 5px 16px #22282008; }
+.planner-sheet :is(.form-control,.form-select), .goal-filter select, .workout-editor .form-control { border-radius: .65rem; border-color: #9da69f; background-color: #fdfdfb; }
+.planner-sheet :is(input,select):focus { border-color: var(--diary-ink); }
+.distance-picker button, .day-picker label { border-radius: 2rem; }
+.distance-picker button[aria-pressed=true], .day-picker label:has(:checked) { background: var(--diary-ink); color: white; border-color: var(--diary-ink); }
 .planner-sheet legend { padding: 0 .6rem 0 0; font-size: clamp(1.35rem, 3cqi, 2rem); letter-spacing: -.025em; }
 .planner-sheet small, .cross-fields small { display: block; font-size: .87rem; font-weight: 400; color: var(--diary-muted); margin: .25rem 0; }
 .planner-sheet summary, .week-breakdown summary, .month-picker summary { cursor: pointer; min-height: 44px; padding-block: .6rem; font-weight: 650; color: var(--diary-teal); }
@@ -439,11 +482,14 @@ a, .btn-link {
 .wizard-actions, .cross-list li { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; margin-block: .75rem; }
 .strategy, .cycle-overview, .connection-receipt { padding: clamp(.85rem, 3cqi, 1.6rem); margin-block: 1rem; border: 1px solid var(--diary-rule); background: white; }
 .strategy > h3, .cycle-header h2 { font-size: clamp(1.4rem,3cqi,2rem); margin: 0 0 .5rem; }
+.strategy { border: none; padding-inline: 0; }
+.cycle-overview, .connection-receipt, .coach-choice, .strava-history, .strava-baseline, .workout-editor { border-radius: var(--corner); }
+.strategy .method-options { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,19rem),1fr)); gap: .55rem; }
 .strategy > label { display: block; font-weight: 650; max-width: 38rem; }
 .strategy > strong { color: var(--diary-teal); }
-.strategy .method-options label { display: flex; gap: .75rem; align-items: baseline; margin: 0; padding: .8rem; border-block-end: 1px solid var(--diary-rule); cursor: pointer; }
+.strategy .method-options label { display: flex; gap: .75rem; align-items: baseline; margin: 0; padding: 1rem; border: 1px solid var(--diary-rule); border-radius: .75rem; cursor: pointer; }
 .method-options input { flex: none; accent-color: var(--diary-teal); }
-.method-options label:has(:checked) { background: var(--diary-mint); }
+.method-options label:has(:checked) { background: var(--diary-mint); border-color: var(--diary-teal); }
 .method-options label:has(:disabled) { cursor: auto; color: var(--diary-muted); }
 .method-options label b { font-size: .85rem; font-weight: 500; }
 .strategy > details, .season-profile details, .week-breakdown p { max-width: none; }
@@ -456,7 +502,7 @@ a, .btn-link {
 .season-caption span, .chart-axis, .season-facts dt, .week-breakdown small { color: var(--diary-muted); font-size: .85rem; }
 .load-chart { display: flex; align-items: stretch; height: 6rem; margin-top: 1rem; gap: 1px; border-bottom: 1px solid #72857d; background: repeating-linear-gradient(to top,transparent 0,transparent calc(50% - 1px),#e2e8e4 calc(50% - 1px),#e2e8e4 50%); }
 .load-slot { flex: 1; min-width: 0; border: 0; padding: 0; display: flex; align-items: end; background: none; }
-.load-slot i { display: block; background: #527d72; width: 100%; }
+.load-slot i { display: block; background: #527d72; width: 100%; border-radius: .22rem .22rem 0 0; }
 .load-slot.build i { background: #28715f; }
 .load-slot.peak i { background: #164b40; }
 .load-slot:is(.recovery,.taper) i { background: #94aea3; }
@@ -472,7 +518,7 @@ a, .btn-link {
 .week-breakdown button { background: white; border: 1px solid var(--diary-rule); border-radius: .25rem; min-width: 44px; min-height: 44px; color: var(--diary-teal); }
 .coach-readout { display: grid; gap: .8rem 1.5rem; margin-block: 1rem 0; }
 .coach-readout p { white-space: pre-line; max-width: 68ch; margin: .35rem 0 0; }
-.coach-readout > :last-child { background: #f5f2e9; padding: .8rem 1rem; }
+.coach-readout > :last-child { background: #f6f1e7; border-radius: .85rem; padding: clamp(1rem, 2cqi, 2rem); }
 .coach-analysis p + p { margin-top: .9rem; }
 .coach-analysis small { display: block; color: var(--diary-muted); margin-block: .4rem; }
 .coach-analysis button { margin-top: 1rem; }
@@ -547,6 +593,46 @@ a, .btn-link {
 .load-change dt { font-size: .8rem; font-weight: 450; color: var(--diary-muted); }
 .load-change dd { margin: 0; font-size: 1.2rem; font-weight: 700; }
 .load-change dd small { display: block; font-size: .78rem; font-weight: 500; color: var(--diary-muted); }
+.signin-panel { display: flex; align-items: stretch; justify-content: space-between; overflow: hidden; min-height: 13rem; border-radius: var(--corner); background: var(--diary-ink); color: white; }
+.signin-panel > div:first-child { flex: 1; align-self: center; padding: clamp(1.25rem,3cqi,3rem); }
+.signin-panel p { max-width: 34ch; font-size: clamp(1.1rem,2cqi,1.55rem); line-height: 1.36; }
+.signin-panel .btn { display: inline-flex; align-items: center; min-height: 44px; background: var(--track); border-color: transparent; color: var(--diary-ink); border-radius: .7rem; font-weight: 650; }
+.signin-panel .btn:hover { background: #ff9a79; }
+.signin-track { width: 42%; background: url('../art/track.svg') center / cover no-repeat; }
+.activities-page .table-responsive, .settings-section { background: white; border: 1px solid var(--diary-rule); border-radius: var(--corner); }
+.activities-page .table { margin: 0; }
+.activities-page .table :is(th,td) { padding: .85rem 1rem; vertical-align: middle; }
+.activities-page th { background: #eeefe9; font-size: .85rem; }
+.activity-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1rem; padding: clamp(1rem,2cqi,2rem); margin-bottom: 1rem; background: white; border: 1px solid var(--diary-rule); border-radius: var(--corner); }
+.activity-toolbar p { max-width: 48ch; margin: 0; }
+.settings-page { max-width: 64rem; }
+.settings-section { padding: clamp(1.2rem,3vw,2.4rem); margin: 1rem 0; }
+.settings-section p { max-width: 66ch; }
+.settings-section .btn { min-height: 44px; border-radius: .65rem; }
+.settings-section.sensitive { background: #fff8f4; border-color: #e7cabc; }
+@media (max-width: 65rem) {
+    .masthead-inner { flex-wrap: wrap; min-height: 4rem; gap: .5rem; padding-block: .45rem; }
+    .menu-toggle { display: grid; place-items: center; order: 3; min-width: 44px; min-height: 44px; border: 1px solid var(--diary-rule); border-radius: .65rem; color: var(--diary-ink); background: white; }
+    .main-links { display: none; }
+    .main-links.expanded { display: block; order: 4; flex: 0 0 100%; }
+    .main-links .app-menu { padding-block: .3rem; }
+    .standalone-menu .app-menu { flex: 1 1 100%; }
+}
+@container (max-width: 47rem) {
+    .setup-checklist { grid-template-columns: 1fr; }
+    .setup-cover { position: relative; display: block; }
+    .setup-story { position: relative; padding: 1.25rem; z-index: 1; }
+    .setup-story h2 { max-width: 72%; font-size: clamp(1.75rem,6.8cqi,2.6rem); }
+    .setup-story p { max-width: 63%; font-size: .9rem; margin-top: .5rem; }
+    .cover-track { position: absolute; inset: 0 0 0 65%; margin: 0; min-height: 0; background-size: auto 115%; background-position: left center; }
+    .setup-progress { position: relative; padding: 0 1.25rem 1.1rem; width: 65%; }
+    .setup-progress strong { font-size: .77rem; }
+    .signin-track { width: 25%; }
+}
+@media (prefers-reduced-motion: no-preference) {
+    .setup-checklist .next .step-action { transition: transform .18s ease-out; }
+    .setup-checklist .next a:is(:hover,:focus-visible) .step-action { transform: translateX(3px); }
+}
 @container (min-width: 40rem) {
     .strava-facts { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
@@ -554,6 +640,12 @@ a, .btn-link {
     .coach-readout { grid-template-columns: minmax(0,1fr) minmax(0,2fr); }
 }
 @container (max-width: 28rem) {
+    .calendar-controls { gap: .6rem; padding: .8rem 1rem; }
+    .calendar-controls .goal-filter { display: grid; grid-template-columns: auto minmax(0,1fr); align-items: center; gap: .75rem; }
+    .calendar-controls .goal-filter select { margin: 0; }
+    .calendar-controls .plan-progress { max-width: none; }
+    .week-toolbar { gap: .45rem; margin-top: 1.1rem; }
+    .calendar-page .diary-heading p { display: none; }
     .week-breakdown li, .season-facts dt { font-size: .82rem; }
     .strategy, .cycle-overview { padding: .75rem; }
     .wizard-actions .diary-button { flex: 1 1 100%; text-align: center; }
