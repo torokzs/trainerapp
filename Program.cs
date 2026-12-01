@@ -33,7 +33,8 @@ builder.Services.Configure<StravaSettings>(builder.Configuration.GetSection("Str
 builder.Services.Configure<AzureOpenAISettings>(builder.Configuration.GetSection("AzureOpenAI"));
 builder.Services.AddHttpClient<AstraPlanningCoach>(client =>
     {
-        client.Timeout = TimeSpan.FromSeconds(60);
+        // The AI plan review reasons over the whole calendar and can take more than a minute.
+        client.Timeout = TimeSpan.FromSeconds(150);
         client.MaxResponseContentBufferSize = 128 * 1024;
     })
     .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });

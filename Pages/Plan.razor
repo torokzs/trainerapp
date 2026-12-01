@@ -237,6 +237,13 @@
                             <p>@(explanation.LocalRationale ?? explanation.LegacyText ?? T("No method note was saved.","Ehhez a tervhez nincs mentett módszertani jegyzet."))</p></div>
                         <section class="coach-analysis"><h3>@T("AI coach: where you stand and why this plan fits", "AI-edző: hol tartasz, és miért így épül fel a terved?")</h3>
                             @if (explanation.AsOf is { } asOf) { <small>@T("Assessment as of", "Az értékelés dátuma"): <time datetime="@asOf.ToString("yyyy-MM-dd")">@asOf.ToString("d",Culture)</time></small> }
+                            @if (!string.IsNullOrWhiteSpace(explanation.AiReview))
+                            {
+                                <aside class="ai-review"><strong>@T("The AI coach reviewed this calendar", "Az AI-edző átnézte ezt a naptárt")</strong>
+                                    <p>@explanation.AiReview</p>
+                                    <small>@T("Its changes were applied within the app's safety limits (long runs grow by at most 3 km, no extra load in cutback or taper weeks).",
+                                        "A javaslatait az app biztonsági korlátain belül építettük be (a hosszú futás legfeljebb 3 km-rel nő, könnyítő és ráhangoló héten nincs plusz terhelés).")</small></aside>
+                            }
                             @foreach (var paragraph in CoachText(explanation).Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
                             { <p>@paragraph</p> }
                             @if (p.Active && p.End >= DateTime.Today && Planner.CoachAvailable)

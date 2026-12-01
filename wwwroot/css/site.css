@@ -522,6 +522,8 @@ h1[tabindex="-1"]:focus { outline: none; }
 .coach-analysis p + p { margin-top: .9rem; }
 .coach-analysis small { display: block; color: var(--diary-muted); margin-block: .4rem; }
 .coach-analysis button { margin-top: 1rem; }
+.coach-analysis .ai-review { margin-block: .6rem 1rem; padding: .8rem 1rem; border-inline-start: 3px solid var(--run, #386b59); border-radius: .2rem .8rem .8rem .2rem; background: color-mix(in srgb, var(--run, #386b59) 7%, transparent); }
+.coach-analysis .ai-review p { margin: .3rem 0 0; }
 .month-picker label { display: block; max-width: 18rem; }
 .cross-list li { justify-content: space-between; border-bottom: 1px solid var(--diary-rule); }
 .cross-session .session-kind { color: #794d28; }
@@ -562,6 +564,21 @@ h1[tabindex="-1"]:focus { outline: none; }
 .strava-load progress:indeterminate::-webkit-progress-bar { background: transparent; }
 @keyframes strava-scan { from { background-position: left; } to { background-position: right; } }
 @media (prefers-reduced-motion: reduce) { .strava-load progress:indeterminate { animation: none; background-position: center; } .strava-load progress::-webkit-progress-value { transition: none; } }
+.plan-build { display: grid; gap: .7rem; max-width: 34rem; margin-block: 1rem .4rem; padding: 1rem 1.1rem; border: 1px solid var(--diary-rule); border-radius: 1rem; background: var(--diary-paper); }
+.plan-build-head { display: grid; gap: .15rem; }
+.plan-build-head span { font-size: .85rem; opacity: .75; }
+.plan-build-track { height: .5rem; border-radius: 1rem; overflow: hidden; background: #e2e9e4; }
+.plan-build-track i { display: block; height: 100%; width: var(--to); border-radius: inherit; background: linear-gradient(90deg, var(--run, #386b59), #5d9a80); animation: plan-build-fill var(--dur) cubic-bezier(.2, .7, .3, 1) both; }
+@keyframes plan-build-fill { from { width: var(--from); } to { width: var(--to); } }
+.plan-build-steps { display: grid; gap: .35rem; margin: 0; padding: 0; list-style: none; font-size: .9rem; }
+.plan-build-steps li { display: flex; align-items: center; gap: .55rem; opacity: .55; }
+.plan-build-steps li span { display: inline-grid; place-items: center; width: 1.15rem; height: 1.15rem; flex: none; border: 2px solid currentColor; border-radius: 50%; font-size: .7rem; font-weight: 700; }
+.plan-build-steps li.done { opacity: .85; }
+.plan-build-steps li.done span { border-color: var(--run, #386b59); background: var(--run, #386b59); color: #fff; }
+.plan-build-steps li.now { opacity: 1; font-weight: 600; }
+.plan-build-steps li.now span { border-color: var(--run, #386b59); border-top-color: transparent; animation: plan-build-spin .9s linear infinite; }
+@keyframes plan-build-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .plan-build-track i { animation: none; width: var(--from); } .plan-build-steps li.now span { animation: none; border-top-color: var(--run, #386b59); } }
 .history-bars { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); align-items: end; gap: 2px; height: 5.5rem; margin-top: .5rem; border-bottom: 1px solid #72857d; }
 .history-bars > span { display: flex; flex-direction: column; justify-content: end; height: 100%; }
 .history-bars > span:last-child { opacity: .55; }

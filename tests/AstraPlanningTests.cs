@@ -20,9 +20,9 @@ public class AstraPlanningTests
     static string Reply(string text, string model = "gpt-6.2-astra-2026-11-17", string stop = "stop") =>
         JsonSerializer.Serialize(new { model, choices = new[] { new { finish_reason = stop, message = new { content = text } } } });
 
-    sealed class Capture(Func<HttpResponseMessage> respond) : HttpMessageHandler
+    sealed class Capture(Func<HttpResponseMessage> respond, Func<HttpResponseMessage>? review = null) : HttpMessageHandler
     {
-        public readonly List<JsonElement> Requests = [];
+        public readonly List<JsonElement> Requests = [], Reviews = [];
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken ct)
         {
             Assert.Equal(HttpMethod.Post, req.Method);
@@ -33,13 +33,15 @@ public class AstraPlanningTests
             Assert.DoesNotContain("test-credential", raw);
             using var json = JsonDocument.Parse(raw);
             var request = json.RootElement;
+            // The plan review (an elite-coach brief returning JSON changes) reasons over the whole calendar.
+            bool isReview = request.GetProperty("messages")[0].GetProperty("content").GetString()!.StartsWith("You are an elite endurance coach", StringComparison.Ordinal);
             Assert.Equal("gpt-6.2-astra", request.GetProperty("model").GetString());
             Assert.Equal("medium", request.GetProperty("reasoning_effort").GetString());
-            Assert.Equal(4000, request.GetProperty("max_completion_tokens").GetInt32());
+            Assert.Equal(isReview ? 12000 : 4000, request.GetProperty("max_completion_tokens").GetInt32());
             Assert.Equal("system", request.GetProperty("messages")[0].GetProperty("role").GetString());
             Assert.Equal("user", request.GetProperty("messages")[1].GetProperty("role").GetString());
-            Requests.Add(request.Clone());
-            return respond();
+            (isReview ? Reviews : Requests).Add(request.Clone());
+            return isReview && review != null ? review() : respond();
         }
     }
 
@@ -114,6 +116,8 @@ public class AstraPlanningTests
         await planner.GenerateAsync(1, [first.Id, later.Id, ride.Id], prefs, "hu", true, false);
 
         Assert.Equal(3, capture.Requests.Count);
+        var reviewText = Assert.Single(capture.Reviews).GetProperty("messages")[1].GetProperty("content").GetString()!;
+        foreach (var secret in new[] { "98765432", "30701", "30702", "30703" }) Assert.DoesNotContain(secret, reviewText);
         var req = Assert.Single(capture.Requests, r => Profile(r).GetProperty("race").GetProperty("targetMinutes").ValueKind == JsonValueKind.Number);
         Assert.Contains("Hungarian", req.GetProperty("messages")[0].GetProperty("content").GetString());
         var profile = Profile(req);
@@ -205,6 +209,7 @@ public class AstraPlanningTests
         await Planner(http, factory, settings).GenerateAsync(1, [goal.Id], prefs, "en", scenario != "declined", false);
 
         Assert.Equal(calls, capture.Requests.Count);
+        Assert.Equal(calls, capture.Reviews.Count);
         if (calls > 0) {
             var history = Profile(capture.Requests[0]).GetProperty("athleteEnteredHistoryBySport").EnumerateArray();
             if (prefs.OtherSportMinutesPerWeek is int minutes)
@@ -215,6 +220,65 @@ public class AstraPlanningTests
         Assert.True(await db.Workouts.AnyAsync(w => w.WorkoutType == WorkoutType.Race));
         var note = PlanExplanation.Read((await db.TrainingPlans.SingleAsync()).AiDescription);
         Assert.Equal(status, note.Status); Assert.Null(note.CoachNote); Assert.False(string.IsNullOrWhiteSpace(note.LocalRationale));
+    }
+
+    [Fact]
+    public async Task AiReviewChangesTheCalendarOnlyWithinSafetyLimitsAndIsSaved()
+    {
+        using var conn = new SqliteConnection("Data Source=:memory:");
+        var factory = Open(conn); using var db = factory.CreateDbContext();
+        var goal = Event(33001, SportType.Run, 18, 200);
+        goal.TargetDistanceKm = 42.195; goal.TargetTime = TimeSpan.FromHours(4.5); goal.LongestMinutes = 90; goal.LongestKm = 14;
+        await Seed(db, goal);
+        var prefs = new SchedulePreferences { MaxMinutesPerWeek = 900, MaxSessionsPerWeek = 6 };
+        var plain = RaceCalendar.Preview([goal], prefs, DateTime.Today, true).Workouts[goal.Id];
+        double? Long(IEnumerable<Workout> rows, int week) =>
+            rows.SingleOrDefault(w => w.WeekNumber == week && w.WorkoutType == WorkoutType.Long)?.TargetDistanceKm;
+        int build = plain.First(w => w.WorkoutType == WorkoutType.Long && w.WeekNumber > 4 && w.WeekNumber % 4 != 0 && w.Phase != TrainingPhase.Taper).WeekNumber;
+        int cutback = plain.First(w => w.WorkoutType == WorkoutType.Long && w.WeekNumber % 4 == 0).WeekNumber;
+        int tempo = plain.First(w => w.WorkoutType is WorkoutType.Tempo or WorkoutType.Intervals).WeekNumber;
+        const string summary = "Átnéztem a hosszú futásokat, és egy héten hosszabbat kértem.";
+        var changes = JsonSerializer.Serialize(new { changes = new object[] {
+            new { @event = 1, week = build, longKm = 45.0 }, new { @event = 1, week = cutback, longKm = 45.0 },
+            new { @event = 1, week = tempo, quality = "None" } }, summary });
+        var capture = new Capture(() => Result(Reply(TestNote)), () => Result(Reply("```json\n" + changes + "\n```")));
+        using var http = new HttpClient(capture);
+        await Planner(http, factory, Config()).GenerateAsync(1, [goal.Id], prefs, "hu", true, false);
+
+        Assert.DoesNotContain("33001", Assert.Single(capture.Reviews).GetProperty("messages")[1].GetProperty("content").GetString());
+        var saved = await db.Workouts.AsNoTracking().Where(w => w.WorkoutType != WorkoutType.Race).ToListAsync();
+        double before = saved.Where(w => w.WorkoutType == WorkoutType.Long && w.WeekNumber < build)
+            .Select(w => w.TargetDistanceKm!.Value).Append(goal.LongestKm!.Value).Max();
+        Assert.True(Long(saved, build) > Long(plain, build));
+        Assert.True(Long(saved, build) <= before + 3);
+        Assert.Equal(Long(plain, cutback), Long(saved, cutback));
+        Assert.DoesNotContain(saved, w => w.WeekNumber == tempo && w.WorkoutType is WorkoutType.Tempo or WorkoutType.Intervals);
+        Assert.Equal(summary, PlanExplanation.Read((await db.TrainingPlans.SingleAsync()).AiDescription).AiReview);
+    }
+
+    [Theory]
+    [InlineData("""{"changes":[{"event":2,"week":3,"longKm":20}],"summary":"x"}""")]
+    [InlineData("""{"changes":[{"event":1,"week":3,"quality":"Sprint"}],"summary":"x"}""")]
+    [InlineData("""{"changes":[{"event":1,"week":999,"longKm":20}],"summary":"x"}""")]
+    [InlineData("""{"changes":[]}""")]
+    [InlineData("Longer runs would help.")]
+    public async Task UnusableAiReviewKeepsTheCalculatedCalendar(string answer)
+    {
+        using var conn = new SqliteConnection("Data Source=:memory:");
+        var factory = Open(conn); using var db = factory.CreateDbContext();
+        var goal = Event(33101, SportType.Run, 12, 180);
+        await Seed(db, goal);
+        var prefs = new SchedulePreferences { MaxMinutesPerWeek = 400 };
+        var plain = RaceCalendar.Preview([goal], prefs, DateTime.Today, true).Workouts[goal.Id];
+        var capture = new Capture(() => Result(Reply(TestNote)), () => Result(Reply(answer)));
+        using var http = new HttpClient(capture);
+        await Planner(http, factory, Config()).GenerateAsync(1, [goal.Id], prefs, "hu", true, false);
+
+        var saved = await db.Workouts.AsNoTracking().OrderBy(w => w.ScheduledDate).ThenBy(w => w.WorkoutType).ToListAsync();
+        Assert.Equal(plain.OrderBy(w => w.ScheduledDate).ThenBy(w => w.WorkoutType).Select(w => (w.ScheduledDate, w.WorkoutType, w.TargetDurationMinutes)),
+            saved.Select(w => (w.ScheduledDate, w.WorkoutType, w.TargetDurationMinutes)));
+        var note = PlanExplanation.Read((await db.TrainingPlans.SingleAsync()).AiDescription);
+        Assert.Null(note.AiReview); Assert.Equal(TestNote, note.CoachNote);
     }
 
     [Fact]

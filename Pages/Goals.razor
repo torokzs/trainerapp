@@ -362,9 +362,9 @@ else
                 <h3>@T("AI coach", "AI-edzői magyarázat")</h3>
                 @if (Planner.CoachAvailable)
                 {
-                    <label><input type="checkbox" @bind="coach" disabled="@busy" /> @T("Explain my training plan with AI", "Kérek személyes AI-magyarázatot a tervhez")</label>
-                    <p>@T("The AI receives only the last 90 days of Strava aggregates, plus your confirmed training base, goal, method and planned load. No activity names, IDs, dates or routes.",
-                        "Az AI a Stravából csak az utolsó 90 nap összesítését kapja meg, emellett a jóváhagyott edzésalapodat, célodat, módszeredet és beosztásodat. Edzésnevet, azonosítót, dátumot vagy útvonalat nem küldünk.")</p>
+                    <label><input type="checkbox" @bind="coach" disabled="@busy" /> @T("Let the AI coach review and explain my plan", "Az AI-edző nézze át és magyarázza el a tervemet")</label>
+                    <p>@T("The AI checks long runs and tempo work week by week; the app applies its changes only within safe limits. It receives only Strava aggregates of the last 90 days, plus your training base, goal, method and planned load. No activity names, IDs, dates or routes.",
+                        "Az AI hétről hétre ellenőrzi a hosszú futásokat és a tempóedzéseket; a módosításait az app csak biztonságos határokon belül veszi át. A Stravából csak az utolsó 90 nap összesítését kapja meg, emellett az edzésalapodat, célodat, módszeredet és beosztásodat. Edzésnevet, azonosítót, dátumot vagy útvonalat nem küldünk.")</p>
                 }
                 else { <p>@T("AI notes are unavailable here. You can still save the calendar with its method explanation.", "Az AI-magyarázat itt nem elérhető. A naptárt a módszer indoklásával együtt így is mentheted.")</p> }
             </div>
@@ -372,6 +372,7 @@ else
             <GuardedButton class="diary-button" OnClick="Generate" Reason="@GenerateReason">
                 @(busy?T("Preparing…","Tervezés…"):T("Build my calendar","Naptár elkészítése"))
             </GuardedButton></div>
+            @if (buildStage is PlanBuildStage stageNow) { <PlanBuildProgress Stage="stageNow" WithAi="@(coach && Planner.CoachAvailable)" /> }
             }
         </section>
     }
@@ -842,13 +843,24 @@ else
             }
         } catch(PlanInputException ex){error=ex.Message;}
     }
+    PlanBuildStage? buildStage;
     async Task Generate()
     {
         if(GenerateReason!=null || Session.CurrentUserId is not int uid)return;
         busy=Session.IsGeneratingPlan=true;error=notice=null;
-        try {await Planner.GenerateAsync(uid,selected.ToArray(),prefs,L.CurrentLanguage,coach,replaceLegacy,strava);Nav.NavigateTo("/");}
+        try
+        {
+            await Planner.GenerateAsync(uid,selected.ToArray(),prefs,L.CurrentLanguage,coach,replaceLegacy,strava,async stage =>
+            {
+                buildStage=stage;
+                StateHasChanged();
+                // Let the renderer push the new step before the next (possibly slow) step starts.
+                await Task.Delay(30);
+            });
+            Nav.NavigateTo("/");
+        }
         catch(PlanInputException ex){error=ex.Message;}
         catch(DbUpdateException ex){Log.LogError(ex,"Could not save calendar");error=L["ErrorGenerate"];}
-        finally{busy=Session.IsGeneratingPlan=false;}
+        finally{busy=Session.IsGeneratingPlan=false;buildStage=null;}
     }
 }

@@ -11,13 +11,33 @@ public sealed record CalendarDraft(Dictionary<int, List<Workout>> Workouts)
     public IReadOnlyList<string> Warnings { get; init; } = [];
 }
 
+/// <summary>
+/// The AI coach's week-by-week adjustments (keyed by event id and 1-based plan week). The calendar applies them only
+/// within its safety limits: long runs grow at most 3 km over the longest so far, never in cutback or taper weeks.
+/// </summary>
+public sealed class PlanOverrides
+{
+    public Dictionary<(int Goal, int Week), double> LongKm { get; } = [];
+    /// <summary>Tempo or Intervals sets the week's quality session; Easy removes it.</summary>
+    public Dictionary<(int Goal, int Week), WorkoutType> Quality { get; } = [];
+    public bool IsEmpty => LongKm.Count == 0 && Quality.Count == 0;
+}
+
 public static class RaceCalendar
 {
     public static CalendarDraft Preview(IReadOnlyList<Goal> goals, SchedulePreferences prefs, DateTime today,
-        bool hu, IReadOnlyList<Workout>? completed = null)
+        bool hu, IReadOnlyList<Workout>? completed = null, PlanOverrides? overrides = null)
     {
         var warnings = new List<string>();
-        return new(Build(goals, prefs, today, hu, completed, warnings)) { Warnings = warnings };
+        return new(Build(goals, prefs, today, hu, completed, warnings, overrides)) { Warnings = warnings };
+    }
+
+    /// <summary>An AI long-run distance clamped to the safe range around the ladder's own value.</summary>
+    internal static double GuardLongKm(double ai, double ladder, double bestSoFar, double pace, bool holdBack)
+    {
+        double floor = Math.Max(ladder * .75, 30 * 60 / pace);
+        double ceiling = holdBack ? ladder : Math.Max(ladder, Math.Min(Math.Min(ladder + 3, bestSoFar + 3), Math.Min(35, 250 * 60 / pace)));
+        return Math.Round(Math.Clamp(ai, Math.Min(floor, ceiling), ceiling) * 2) / 2;
     }
 
     public static DateTime Monday(DateTime date) => date.Date.AddDays(-(((int)date.DayOfWeek + 6) % 7));
@@ -93,7 +113,7 @@ public static class RaceCalendar
         (int)Math.Ceiling(g.TargetDistanceKm / 25 * 60);
 
     public static Dictionary<int, List<Workout>> Build(IReadOnlyList<Goal> goals, SchedulePreferences prefs,
-        DateTime today, bool hu, IReadOnlyList<Workout>? completed = null, List<string>? warnings = null)
+        DateTime today, bool hu, IReadOnlyList<Workout>? completed = null, List<string>? warnings = null, PlanOverrides? overrides = null)
     {
         string T(string en, string magyar) => hu ? magyar : en;
         if (goals.Count == 0 || goals.Select(g => g.Id).Distinct().Count() != goals.Count)
@@ -130,6 +150,7 @@ public static class RaceCalendar
         var longDays = recorded.Where(w => w.WorkoutType == WorkoutType.Long).Select(w => w.ScheduledDate.Date).ToHashSet();
         var ladders = new Dictionary<SportType, LongRunLadder.State>();
         var ramp = new Dictionary<SportType, double>();
+        var longBest = new Dictionary<SportType, double>();
         var lastShorter = new Dictionary<SportType, int>();
         // Hard fixed sessions by date, so a Sunday game also protects the next Monday.
         var crossHard = new HashSet<DateTime>();
@@ -203,11 +224,11 @@ public static class RaceCalendar
                 // Pyramidal, threshold and block plans: a tempo or race-pace session every week of the specific build
                 // (every other week in the base). Easy-foundation and high-volume plans stay easy: their variety comes
                 // from the race-pace finishes of the long and endurance runs.
-                bool Wants(Slot s) => s.Method switch
+                bool Wants(Slot s) => (overrides?.Quality.TryGetValue((s.Goal.Id, week + 1), out var ai) == true ? ai != WorkoutType.Easy : s.Method switch
                 {
                     TrainingMethodology.EasyFoundation or TrainingMethodology.HighVolume => false,
                     _ => s.Phase != TrainingPhase.Base || week % 2 == 1
-                } && (s.Phase != TrainingPhase.Taper || (s.Goal.EventDate.Date - s.Date).Days >= 4 && result[s.Goal.Id].Any(w => IsQuality(w.WorkoutType)));
+                }) && (s.Phase != TrainingPhase.Taper || (s.Goal.EventDate.Date - s.Date).Days >= 4 && result[s.Goal.Id].Any(w => IsQuality(w.WorkoutType)));
                 var candidates = slots.Where(s => s.Type == WorkoutType.Easy && !s.Light && !s.PostRace && !s.Club && Wants(s)).ToList();
                 var quality = candidates.Where(s => RaceAdvisor.QualityDay(s.Day, weekPrefs) && !Near(hard, s.Date) && !Near(crossHard, s.Date) && !Near(longDays, s.Date))
                     .OrderByDescending(s => s.Phase != TrainingPhase.Taper).FirstOrDefault();
@@ -218,7 +239,9 @@ public static class RaceCalendar
                     quality = candidates.Where(s => !crossHard.Contains(s.Date) && !Near(hard, s.Date) && !Near(longDays, s.Date))
                         .OrderByDescending(s => Room(s.Date)).ThenBy(s => s.Date).FirstOrDefault();
                 }
-                if (quality != null) quality.Type = quality.Method == TrainingMethodology.Polarized ||
+                if (quality != null) quality.Type =
+                    overrides?.Quality.TryGetValue((quality.Goal.Id, week + 1), out var chosen) == true && IsQuality(chosen) ? chosen :
+                    quality.Method == TrainingMethodology.Polarized ||
                     quality.Method == TrainingMethodology.BlockPeriodization && week / 4 % 2 == 1 ? WorkoutType.Intervals : WorkoutType.Tempo;
             }
             int Priority(Slot s) => s.Type == WorkoutType.Long ? 4 : s.Club ? 3 : IsQuality(s.Type) ? 2 : s.AerobicSupport ? 1 : 0;
@@ -245,6 +268,13 @@ public static class RaceCalendar
                         if (!ladders.TryGetValue(group.Key, out var ladder)) ladders[group.Key] = ladder = new(s.Goal, pace);
                         else ladder.Retarget(s.Goal, pace);
                         double value = ladder.Next(s.Phase, s.Light, left);
+                        if (group.Key == SportType.Run)
+                        {
+                            double best = longBest.GetValueOrDefault(group.Key, LongRunLadder.Start(s.Goal, pace));
+                            if (overrides?.LongKm.TryGetValue((s.Goal.Id, week + 1), out var aiKm) == true)
+                                value = GuardLongKm(aiKm, value, best, pace, s.Light || left <= LongRunLadder.Boundary(s.Goal));
+                            longBest[group.Key] = Math.Max(best, value);
+                        }
                         s.Pace = pace;
                         if (group.Key == SportType.Run) { s.Km = value; s.Minutes = value * pace / 60; }
                         else s.Minutes = value;

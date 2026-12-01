@@ -4,6 +4,9 @@ using TrainerApp.Models;
 
 namespace TrainerApp.Services;
 
+/// <summary>Steps of building a calendar, reported to the progress bar.</summary>
+public enum PlanBuildStage { Calculating, AiReview, Refining, AiExplanation, Saving }
+
 public class TrainingPlanGenerator(IDbContextFactory<AppDbContext> factory, AstraPlanningCoach coach)
 {
     public bool CoachAvailable => coach.IsConfigured;
@@ -35,7 +38,7 @@ public class TrainingPlanGenerator(IDbContextFactory<AppDbContext> factory, Astr
             throw new PlanInputException(T("No new AI explanation was available. Your calendar and previous note are unchanged.",
                 "Nem érkezett új AI-magyarázat. A naptárad és a korábbi magyarázatod nem változott."));
         var updated = PlanExplanation.Store(previous.LocalRationale ?? previous.LegacyText ?? TrainingMethodologyInfo.GetDisplayName(plan.Methodology, hu),
-            status, note, previous.OpeningBlock, previous.PhasePlan, previous.Warnings);
+            status, note, previous.OpeningBlock, previous.PhasePlan, previous.Warnings, previous.AiReview);
         var saved = await owned.Where(p => p.Id == planId && !p.NeedsRebuild && p.AiDescription == plan.AiDescription && p.EndDate == plan.EndDate)
             .ExecuteUpdateAsync(set => set.SetProperty(p => p.AiDescription, updated), ct);
         if (saved != 1) throw new PlanInputException(T("The plan changed. Reload before refreshing the explanation.",
@@ -44,8 +47,9 @@ public class TrainingPlanGenerator(IDbContextFactory<AppDbContext> factory, Astr
     }
 
     public async Task GenerateAsync(int userId, IReadOnlyCollection<int> ids, SchedulePreferences prefs, string language,
-        bool requestCoach, bool replaceLegacy, StravaHistory? history = null)
+        bool requestCoach, bool replaceLegacy, StravaHistory? history = null, Func<PlanBuildStage, Task>? progress = null)
     {
+        async Task Report(PlanBuildStage stage) { if (progress != null) await progress(stage); }
         var hu = language == "hu";
         string T(string en, string magyar) => hu ? magyar : en;
         using var db = await factory.CreateDbContextAsync();
@@ -60,7 +64,25 @@ public class TrainingPlanGenerator(IDbContextFactory<AppDbContext> factory, Astr
         prefs = RaceAdvisor.ResolveBudget(prefs, selected);
         var completed = all.Where(g => g.TrainingPlan is { ManualBaseline: true })
             .SelectMany(g => g.TrainingPlan!.Workouts).Where(w => w.IsCompleted).ToList();
+        await Report(PlanBuildStage.Calculating);
         var draft = RaceCalendar.Preview(selected, prefs, today, hu, completed);
+        string? aiReview = null;
+        if (requestCoach && coach.IsConfigured)
+        {
+            // The AI coach checks the calculated calendar; its changes are applied within the calendar's safety limits.
+            await Report(PlanBuildStage.AiReview);
+            var review = await coach.ReviewAsync(selected, prefs, today, hu, draft, history);
+            if (review != null)
+            {
+                aiReview = review.Summary;
+                if (!review.Overrides.IsEmpty)
+                {
+                    await Report(PlanBuildStage.Refining);
+                    draft = RaceCalendar.Preview(selected, prefs, today, hu, completed, review.Overrides);
+                }
+            }
+        }
+        if (requestCoach) await Report(PlanBuildStage.AiExplanation);
         var schedule = draft.Workouts;
         prefs.CrossTrainingFrom = prefs.CrossTraining.Count > 0 ? today : null;
         var retained = completed.Where(w => w.ScheduledDate >= today && ids.Contains(w.TrainingPlan.GoalId))
@@ -100,11 +122,12 @@ public class TrainingPlanGenerator(IDbContextFactory<AppDbContext> factory, Astr
                     schedule[g.Id].Concat(retained[g.Id]), jointCalendar, history, advice.PhasePlan, draft.Warnings)
                 : (CoachNoteStatus.NotRequested, null);
             plan.AiDescription = PlanExplanation.Store(advice.Reason + "\n" + advice.Limitation, status, note,
-                phasePlan: advice.PhasePlan, warnings: draft.Warnings);
+                phasePlan: advice.PhasePlan, warnings: draft.Warnings, aiReview: aiReview);
             g.SchedulePreferencesJson = prefs.ToJson();
             plan.Workouts.AddRange(schedule[g.Id]);
         }
         // EF persists removals and replacements together; no partial calendar on error.
+        await Report(PlanBuildStage.Saving);
         await db.SaveChangesAsync();
     }
 }
