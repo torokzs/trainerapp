@@ -10,7 +10,11 @@
 
 <PageTitle>@L["TrainingGoals"] — TrainerApp</PageTitle>
 <div class="diary planner-page" lang="@L.CurrentLanguage">
-<header class="planner-heading"><h1>@T("Plan your race season", "Tervezd meg a felkészülésed")</h1></header>
+<header class="planner-heading">
+    <h1 tabindex="-1" @ref="heading">@(Session.IsLoggedIn ? StepHeading : T("Race planner", "Felkészüléstervező"))</h1>
+    @if (Session.IsLoggedIn && (form ?? SelectedGoals.FirstOrDefault()) is { } race && step > 1)
+    { <p>@L[race.SportType==SportType.Run?"Running":"Cycling"] · @race.TargetDistanceKm.ToString("0.###") km <span> / </span> @race.EventDate.ToString("yyyy-MM-dd")</p> }
+</header>
 @if (!Session.IsLoggedIn)
 {
     <p>@L["PleaseConnect"]</p>
@@ -18,32 +22,63 @@
 }
 else
 {
-    <ol class="planning-steps" aria-label="@T("Planning steps","A tervezés lépései")">
-        @foreach (var (label, i) in new[]{T("Race","Verseny"),T("Starting point","Edzésmúlt"),T("Training week","Időkeret"),T("Race strategy","Stratégia")}.Select((label,i)=>(label,i+1)))
+    <SectionContent SectionName="planning-navigation">
+        <nav class="step-nav" aria-label="@T("Race planner steps","A tervezés lépései")">
+            <ol>
+                @foreach (var (label, i) in new[]{T("Race","Verseny"),T("History","Edzésmúlt"),T("Schedule","Beosztás"),T("Strategy","Stratégia")}.Select((label,i)=>(label,i+1)))
+                {
+                    var active=i==step;
+                    <li class="@(active?"current":i<step?"past":"")">
+                        @if (form!=null && i==step+1)
+                        {
+                            <button type="submit" form="goal-entry" disabled="@busy"><b>@i</b><span>@label</span></button>
+                        }
+                        else
+                        {
+                            <button type="button" aria-current="@(active?"step":null)" disabled="@(busy || active || i>step+1 || (i==4 && selected.Count==0))" @onclick="() => GoToStep(i)">
+                                <b aria-hidden="true">@(i<step?"✓":i.ToString())</b><span>@label</span>
+                            </button>
+                        }
+                    </li>
+                }
+            </ol>
+        </nav>
+    </SectionContent>
+    @if (pickStep.HasValue)
+    {
+        <section class="event-picker"><h2>@T("Which event do you want to edit?", "Melyik verseny adatait módosítod?")</h2>
+            @foreach(var g in goals){ <button type="button" class="diary-button secondary" @onclick="() => Edit(g.Id,pickStep.Value)">@g.Name · @g.EventDate.ToString("yyyy-MM-dd")</button> }
+        </section>
+    }
+    @if (error != null) { <div class="alert alert-danger" role="alert" tabindex="-1" @ref="errorPanel">@error
+        @if (form==null) { <div class="wizard-actions">@if(step==4){<button class="diary-button secondary" @onclick="() => MoveTo(3)">@T("Edit weekly schedule","Heti beosztás módosítása")</button>}
+            <button class="diary-button secondary" @onclick="() => GoToStep(1)">@T("Edit race goal","Versenycél módosítása")</button></div> }
+        @if (step==4 && selected.Count>1)
         {
-            <li class="@(i==step?"current":i<step?"past":"")" aria-current="@(i==step ? "step" : null)"><b>@i</b><span>@label</span></li>
+            <p>@T("Preview one event instead. Nothing changes until you save; then other events keep completed sessions, not future ones.",
+                "Próbáld ki egyetlen céllal. A mentésig semmi nem változik; mentéskor a többi verseny teljesített edzései megmaradnak, a jövőbeliek nem.")</p>
+            @foreach(var g in SelectedGoals){ <button class="diary-button secondary" disabled="@busy" @onclick="() => ReviewOne(g.Id)">@T("Preview only","Csak erre tervezek"): @g.Name</button> }
         }
-    </ol>
-    @if (error != null) { <p class="alert alert-danger" role="alert">@error</p> }
+    </div> }
     @if (notice != null) { <p class="alert alert-success" role="status">@notice</p> }
     @if (form != null)
     {
-        <EditForm @key="(form,step)" Model="@form" OnSubmit="SubmitStep" class="race-form planner-sheet">
+        <EditForm id="goal-entry" @key="(form,step)" Model="@form" OnSubmit="SubmitStep" class="race-form planner-sheet">
             @if (step==1)
             {
             <fieldset disabled="@busy">
-                <legend>@T("Which event are you training for?", "Melyik versenyre készülsz?")</legend>
-                <p>@T("Required: sport, distance and race date. These determine what to train for and how much time you have.", "Kötelező: sportág, táv és versenynap. Ezek határozzák meg, mire készülsz, és mennyi időd van rá.")</p>
+                <legend>@T("Race details", "Versenyadatok")</legend>
+                <p>@T("Choose a distance and race day. A finish time is only needed if you're training for a time goal.", "Válassz távot és versenynapot. Célidőt csak akkor kell megadnod, ha időre készülsz.")</p>
                 <label>@L["Sport"]
                     <InputSelect class="form-select" @bind-Value="form.SportType">
                         <option value="@SportType.Run">@L["Running"]</option><option value="@SportType.Ride">@L["Cycling"]</option>
                     </InputSelect>
                 </label>
-                <label>@L["TargetDistance"] <InputNumber class="form-control" @bind-Value="form.TargetDistanceKm" min="0.5" max="500" step="any" required /></label>
-                <div class="d-flex flex-wrap gap-2">
+                <label>@L["TargetDistance"] <InputNumber class="form-control" @bind-Value="form.TargetDistanceKm" min="0.5" max="@(form.SportType==SportType.Run ? 42.3 : 200)" step="any" required /></label>
+                <div class="distance-picker">
                     @foreach (var distance in (form.SportType==SportType.Run ? new[] {5d,10,21.0975,42.195} : new[] {50d,100,160}))
                     {
-                        <button type="button" class="btn btn-outline-secondary" @onclick="() => form.TargetDistanceKm=distance">@(distance==42.195 ? L["Marathon"] : distance==21.0975 ? L["HalfMarathon"] : $"{distance} km")</button>
+                        <button type="button" aria-pressed="@(form.TargetDistanceKm==distance?"true":"false")" @onclick="() => form.TargetDistanceKm=distance">@(distance==42.195 ? L["Marathon"] : distance==21.0975 ? L["HalfMarathon"] : $"{distance} km")</button>
                     }
                 </div>
                 <label>@L["EventDate"] <InputDate class="form-control" @bind-Value="form.EventDate" min="@DateTime.Today.AddDays(1).ToString("yyyy-MM-dd")" required /></label>
@@ -74,7 +109,7 @@ else
             else
             {
             @StravaStatus
-            <StravaHistoryPanel History="strava" Sport="form.SportType" />
+            @if(strava!=null){<details class="history-disclosure"><summary>@T($"Strava · {strava.Activities} activities analysed", $"Strava · {strava.Activities} feldolgozott edzés")</summary><StravaHistoryPanel History="strava" Sport="form.SportType" /></details>}
             var known = strava?.For(form.SportType) is { Recent: true } k ? k : null;
             <fieldset disabled="@busy">
                 <legend>@(form.SportType==SportType.Run ? T("Your running base","A futóalapod") : T("Your cycling base","A kerékpáros alapod"))</legend>
@@ -109,7 +144,7 @@ else
         <section class="race-form planner-sheet">
             @if (step==3)
             {
-            <h2>@T("Your race calendar", "Ezekre a versenyekre készülsz")</h2>
+            <details class="event-settings" open="@(goals.Count>1 || selected.Count==0)"><summary>@T("Events in this calendar", "Versenyek ebben a naptárban") (@selected.Count)</summary>
             <p>@T("Select events to plan together. Unselected events keep their completed workouts, not future sessions.", "Jelöld be az együtt tervezendő célokat. A kihagyott események teljesített edzései megmaradnak, a jövőbeliek nem.")</p>
             @foreach (var g in goals)
             {
@@ -124,10 +159,12 @@ else
                 }
             }
             <button type="button" class="btn btn-link" @onclick="NewGoal">+ @L["NewGoal"]</button>
-            <fieldset><legend>@T("Which days can you train?", "Mikor fér bele az edzés?")</legend>
+            </details>
+            <fieldset><legend>@T("Weekly availability", "Heti időkeret")</legend>
                 <p>@T("Required: choose your weekly limits, available days and long day. The limits are ceilings, not targets you must reach.", "Kötelező: heti időkeret, alkalmak száma, elérhető napok és a hosszú edzés napja. A keret felső határ, nem kötelezően teljesítendő cél.")</p>
-                <label>@T("Weekly minutes for all sports, including fixed classes and games (required)","Heti perckeret minden sportra, a fix órákkal és meccsekkel együtt (kötelező)") <input class="form-control" type="number" min="15" max="3600" @bind="prefs.MaxMinutesPerWeek" />
-                    @if (StravaTotal is int total) { <small>@T($"Strava, last 4 weeks: {total} min/week across all sports. This is a ceiling, not a target.", $"Strava, utolsó 4 hét: heti {total} perc minden sportban. Ez felső határ, nem teljesítendő cél.")</small> }
+                <label>@T("Weekly time limit (min, all sports)","Heti perckeret (minden sport együtt)") <input class="form-control" type="number" min="15" max="3600" @bind="prefs.MaxMinutesPerWeek" />
+                    @if (StravaTotal is int total) { <small>@T($"Last 4 weeks on Strava: {total} min/week in total.", $"Strava-átlag az utolsó 4 hétből: {total} perc/hét összesen.")</small> }</label>
+                <label>@L["MaxSessionsPerWeek"] <input class="form-control" type="number" min="1" max="7" @bind="prefs.MaxSessionsPerWeek" /></label>
                     @if (SuggestedBudget is int suggested)
                     {
                         var fixedMinutes=prefs.CrossTraining.Sum(s=>s.Minutes);
@@ -142,16 +179,15 @@ else
                                 @(" · ")
                             }
                             @if (fixedMinutes>0) { <b>@fixedMinutes @T("min","perc")</b> @T(" fixed sessions + "," fix alkalom + ") }
-                            <b>@(suggested-fixedMinutes) @T("min","perc")</b> @T(" for race training at the peak. Your usual load can grow by up to about 65% by the peak week; the long session and race week (race plus fixed sessions) must fit too."," versenyedzés a csúcshéten. A mostani terhelésed a csúcshétig legfeljebb kb. 65%-kal nőhet; a hosszú edzésnek és a versenyhétnek (verseny + fix alkalmak) is bele kell férnie.")
+                            <b>@(suggested-fixedMinutes) @T("min","perc")</b> @T(" available for the race sport, including race week."," a versenysportra, a versenyhetet is beleértve.")
                         </span>
-                    }</label>
+                    }
                 @if (Budget is (int raceMinutes, int raceSessions))
                 {
                     <p class="budget-left">@T("Left for race training after fixed sessions:", "A fix alkalmak után a versenysportra marad:") <b>@raceMinutes @T("min","perc")</b> · <b>@raceSessions @T("sessions/week","alkalom/hét")</b></p>
                 }
-                <label>@L["MaxSessionsPerWeek"] <input class="form-control" type="number" min="1" max="7" @bind="prefs.MaxSessionsPerWeek" /></label>
                 <div>@L["AvailableTrainingDays"]</div>
-                <div class="d-flex flex-wrap gap-3">
+                <div class="day-picker">
                     @for (int i=0;i<7;i++)
                     {
                         var index=i;
@@ -159,6 +195,7 @@ else
                     }
                 </div>
                 <label>@T("Long run / ride day","Hosszú futás / tekerés napja") <select class="form-select" @bind="prefs.PreferredLongRunDay">@for(int i=0;i<7;i++){<option value="@i">@Day(i)</option>}</select></label>
+                <details class="field-extras"><summary>@T("Club and other sport (optional)", "Klubedzés és másik sportág (opcionális)")</summary>
                 @if (SelectedGoals.Select(g=>g.SportType).Distinct().Count()==1)
                 {
                     var run=SelectedGoals.First().SportType==SportType.Run;
@@ -174,6 +211,7 @@ else
                         <option value="@WorkoutType.Intervals">@L["Intervals"]</option><option value="@WorkoutType.Long">@T("Long","Hosszú")</option>
                     </select></label>
                 }
+                </details>
             </fieldset>
             @StravaStatus
             @if (strava is { Routines.Count: > 0 } found)
@@ -203,7 +241,16 @@ else
             }
             else
             {
-            <h2>@T("Choose your race strategy", "Válassz felkészülési módszert")</h2>
+            @if(blockEnd is DateTime until)
+            {
+                <section class="block-notice" role="status">
+                    <h2>@T("Start with an opening block", "Kezdd egy rövidebb edzésblokkal")</h2>
+                    <p>@blockReason</p>
+                    <p>@T($"The preview runs through {until:yyyy-MM-dd}, not through race day. Your goal stays unchanged. After the block, review your recent training and plan again.",
+                        $"Az előnézet {until:yyyy-MM-dd}-ig tart, nem a versenynapig. A célod nem változik. A blokk után az új edzésmúltaddal tervezz újra.")</p>
+                    <button class="diary-button secondary" disabled="@busy" @onclick="() => MoveTo(3)">@T("Change weekly schedule","Heti beosztás módosítása")</button>
+                </section>
+            }
             @foreach (var g in SelectedGoals)
             {
                 var advice=RaceAdvisor.Assess(g,prefs,DateTime.Today,Hu);
@@ -229,6 +276,10 @@ else
                     {
                         <StravaHistoryPanel History="strava" Sport="g.SportType" Compact="true" />
                         <SeasonProfile Weeks="cycle" Baseline="g.WeeklyMinutes" StravaBaseline="StravaMinutes(g)" />
+                        <details class="workout-guide"><summary>@T("What will these workouts feel like?", "Milyen lesz ezeket az edzéseket végezni?")</summary>
+                            <p>@T("Read the effort profiles left to right. Higher means harder. These are illustrations, not measurements.", "Az ábrákon balról jobbra halad az idő; a magasabb vonal erősebb terhelést jelent. Ezek minták, nem mért adatok.")</p>
+                            @foreach (var kind in workoutTypes[g.Id]) { <WorkoutKey Type="kind" Sport="g.SportType" Grouped="true" /> }
+                        </details>
                     }
                 </section>
             }
@@ -237,18 +288,18 @@ else
                 <label><input type="checkbox" @bind="replaceLegacy" /> @T("Replace the selected old Strava-derived plan and its workouts. The event is kept.", "Lecserélem a kiválasztott régi, Strava-alapú tervet és edzéseit. Az esemény megmarad.")</label>
             }
             <div class="coach-choice">
-                <h3>@T("Astra coach", "Astra edzői magyarázat")</h3>
+                <h3>@T("AI coach", "AI-edzői magyarázat")</h3>
                 @if (Planner.CoachAvailable)
                 {
-                    <label><input type="checkbox" @bind="coach" disabled="@busy" /> @T("Explain my plan with Astra (recommended)", "Kérek személyre szabott magyarázatot az Astrától (ajánlott)")</label>
-                    <p>@T("Sends Foundry your Strava summary for the last 13 weeks (weekly minutes, sport mix, intensity split, recurring sessions), your race goal, the method and the planned load, so the explanation can say how much your training changes.                     No activity names, IDs, dates or routes.",
-                                            "A Foundrynak elküldjük az utolsó 13 heted Strava-összesítését (heti percek, sportágak aránya, intenzitás, ismétlődő edzések), a versenycélt, a módszert és a tervezett terhelést, hogy a magyarázat megmondja, mennyit változik az edzésed. Az edzések nevét, azonosítóját, dátumát és útvonalát nem.")</p>
+                    <label><input type="checkbox" @bind="coach" disabled="@busy" /> @T("Explain my training plan with AI", "Kérek személyes AI-magyarázatot a tervhez")</label>
+                    <p>@T("Azure AI Foundry receives your 13-week Strava summary, goal, method and planned load. Activity names, IDs, dates and routes are not sent.",
+                        "Az Azure AI Foundry a 13 hetes Strava-összesítést, a célt, a módszert és a tervezett terhelést kapja meg. Az edzések nevét, azonosítóját, dátumát és útvonalát nem küldjük el.")</p>
                 }
-                else { <p>@T("Astra isn't configured here. You can still build the calendar with the research-based method.", "Ebben a környezetben az Astra nincs beállítva. A szakirodalmi módszeren alapuló naptár ettől még elkészíthető.")</p> }
+                else { <p>@T("AI notes are unavailable here. You can still save the calendar with its method explanation.", "Az AI-magyarázat itt nem elérhető. A naptárt a módszer indoklásával együtt így is mentheted.")</p> }
             </div>
             <div class="wizard-actions"><button class="diary-button secondary" disabled="@busy" @onclick="() => MoveTo(3)">@L["Previous"]</button>
             <button class="diary-button" @onclick="Generate" disabled="@(busy || profiles.Count!=selected.Count || (NeedsReplace && !replaceLegacy))">
-                @(busy?T("Preparing…","Tervezés…"):T("Build my calendar","Naptár elkészítése"))
+                @(busy?T("Preparing…","Tervezés…"):blockEnd.HasValue?T("Save opening block only","Csak a kezdőblokk mentése"):T("Build my calendar","Naptár elkészítése"))
             </button></div>
             }
         </section>
@@ -269,6 +320,15 @@ else
     string? error, notice;
     bool busy, coach, replaceLegacy;
     int step=3;
+    int? pickStep;
+    string StepHeading => step switch { 1=>T("What's your next race?", "Melyik versenyre készülsz?"),
+        2=>T("Where are you starting from?", "Honnan indulsz?"), 3=>T("When can you train?", "Mikor fér bele az edzés?"),
+        _=>T("Your training strategy", "Így épül fel a terved") };
+    ElementReference heading, errorPanel;
+    bool focusStep;
+    string? focusedError, blockReason;
+    DateTime? blockEnd;
+    Dictionary<int,WorkoutType[]> workoutTypes = [];
     IEnumerable<Goal> SelectedGoals => goals.Where(g=>selected.Contains(g.Id));
     Dictionary<int,List<CycleWeek>> profiles = [];
     List<Workout> completed = [];
@@ -291,6 +351,10 @@ else
     }
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        if(error!=null && error!=focusedError){ focusedError=error; await errorPanel.FocusAsync(); }
+        else if(focusStep && error==null){ await heading.FocusAsync(); }
+        focusStep=false;
+        if(error==null) focusedError=null;
         if(!firstRender) return;
         if(!Session.IsLoggedIn){ stravaLoading=false; return; }
         try { strava=await HistorySource.GetAsync(lifetime.Token); }
@@ -419,7 +483,20 @@ else
         if(goals.Count==0) NewGoal();
     }
     void Select(int id){ if(!selected.Remove(id)) selected.Add(id); prefs.OtherSportMinutesPerWeek=null; replaceLegacy=false; PlaceRoutines(); PrefillOther(); PrefillBudget(); }
-    void MoveTo(int next){step=next;error=notice=null; if(next==2) Prefill();}
+    void MoveTo(int next){step=next;pickStep=null;focusStep=true;error=notice=null; if(next==2) Prefill();}
+    async Task GoToStep(int next)
+    {
+        if(busy || step==next) return;
+        if(next==4){await ReviewAsync();return;}
+        if(next<3 && form==null)
+        {
+            var choices=SelectedGoals.ToList();
+            if(choices.Count==1){await Edit(choices[0].Id,next);return;}
+            if(goals.Count==1){await Edit(goals[0].Id,next);return;}
+            pickStep=next;return;
+        }
+        MoveTo(next);
+    }
     void NewGoal(){form=new Goal {TargetDistanceKm=10,EventDate=DateTime.Today.AddMonths(3)}; objective="finish"; timeMinutes=null; ForgetPrefill(); MoveTo(1);}
     void SetPace(ChangeEventArgs args)
     {
@@ -430,18 +507,19 @@ else
         else { timeMinutes=null; error=T("Enter pace as minutes:seconds, for example 5:30.", "A tempót perc:másodperc formában add meg, például 5:30."); }
     }
     void CloseForm(){ form=null; MoveTo(3); }
-    async Task Edit(int id)
+    async Task Edit(int id,int next=1)
     {
         using var db=await DbFactory.CreateDbContextAsync();
         form=await db.Goals.AsNoTracking().SingleAsync(g=>g.Id==id && g.UserId==Session.CurrentUserId);
         timeMinutes=(int?)form.TargetTime?.TotalMinutes;
-        objective=timeMinutes.HasValue?"time":"finish"; ForgetPrefill(); MoveTo(1);
+        objective=timeMinutes.HasValue?"time":"finish"; ForgetPrefill(); MoveTo(next);
     }
     async Task SubmitStep()
     {
         if(form==null || busy || Session.CurrentUserId is not int uid) return;
         error=notice=null;
-        if(form.Name?.Length>100 || form.TargetDistanceKm is <.5 or >500 || form.EventDate.Date<=DateTime.Today ||
+        if(form.Name?.Length>100 || !double.IsFinite(form.TargetDistanceKm) || form.TargetDistanceKm<.5 ||
+            form.TargetDistanceKm>(form.SportType==SportType.Run?42.3:200) || form.EventDate.Date<=DateTime.Today ||
             form.EventDate.Date>DateTime.Today.AddDays(730) || (objective=="time" && timeMinutes is null or <=0 or >6000))
         {error=T("Choose a distance, a date within the next two years and, for a time goal, a finish time.","Adj meg távot és két éven belüli versenynapot. Időcél esetén célidő is kell.");return;}
         if(step==1){MoveTo(2);return;}
@@ -486,14 +564,21 @@ else
         busy=true;
         try {
             await using var db=await DbFactory.CreateDbContextAsync();
-            var start=RaceCalendar.Monday(DateTime.Today);
+            var start=DateTime.Today.AddDays(-56);
             completed=await db.Workouts.AsNoTracking().Include(w=>w.TrainingPlan)
                 .Where(w=>w.IsCompleted && w.ScheduledDate>=start && w.TrainingPlan.ManualBaseline &&
                     w.TrainingPlan.UserId==uid && w.TrainingPlan.Goal.UserId==uid).ToListAsync();
-            step=4;Preview();
+            MoveTo(4);Preview();
         }
         catch(System.Data.Common.DbException ex){Log.LogError(ex,"Could not load planning history");error=T("Couldn't load your calendar. Try again.","Nem sikerült betölteni a naptáradat. Próbáld újra.");}
         finally{busy=false;}
+    }
+    async Task ReviewOne(int id)
+    {
+        if(busy || !selected.Contains(id)) return;
+        selected=[id]; replaceLegacy=false;
+        MoveTo(3); PrefillOther(); PrefillBudget();
+        await ReviewAsync();
     }
     void ChangeMethod(Goal goal,ChangeEventArgs e)
     {
@@ -501,15 +586,18 @@ else
     }
     void Preview()
     {
-        profiles.Clear();error=null;
+        profiles.Clear();workoutTypes.Clear();blockEnd=null;blockReason=error=null;
         try {
             var today=DateTime.Today;
-            var season=RaceCalendar.Build(SelectedGoals.ToList(),prefs,today,Hu,completed);
+            var draft=RaceCalendar.Preview(SelectedGoals.ToList(),prefs,today,Hu,completed);
+            blockEnd=draft.BlockEnd;blockReason=draft.Limitation;
             foreach(var goal in SelectedGoals)
             {
-                var sessions=season[goal.Id].Concat(completed.Where(w=>w.TrainingPlan.GoalId==goal.Id && w.ScheduledDate>=today))
-                    .Select(w=>new CycleSession(0,w.ScheduledDate,w.WorkoutType,w.Phase,w.TargetDurationMinutes,w.WeekNumber));
-                profiles.Add(goal.Id,CycleWeek.Summarize(sessions,today,goal.EventDate));
+                var until=blockEnd ?? goal.EventDate;
+                var sessions=draft.Workouts[goal.Id].Concat(completed.Where(w=>w.TrainingPlan.GoalId==goal.Id && w.ScheduledDate>=today && w.ScheduledDate<=until))
+                    .Select(w=>new CycleSession(0,w.ScheduledDate,w.WorkoutType,w.Phase,w.TargetDurationMinutes,w.WeekNumber)).ToList();
+                profiles.Add(goal.Id,CycleWeek.Summarize(sessions,today,until));
+                workoutTypes[goal.Id]=sessions.Select(s=>s.Type).Distinct().Order().ToArray();
             }
         } catch(PlanInputException ex){error=ex.Message;}
     }
@@ -517,7 +605,7 @@ else
     {
         if(busy || Session.CurrentUserId is not int uid)return;
         busy=Session.IsGeneratingPlan=true;error=notice=null;
-        try {await Planner.GenerateAsync(uid,selected.ToArray(),prefs,L.CurrentLanguage,coach,replaceLegacy,strava);Nav.NavigateTo("/plan");}
+        try {await Planner.GenerateAsync(uid,selected.ToArray(),prefs,L.CurrentLanguage,coach,replaceLegacy,strava,blockEnd.HasValue);Nav.NavigateTo("/plan");}
         catch(PlanInputException ex){error=ex.Message;}
         catch(DbUpdateException ex){Log.LogError(ex,"Could not save calendar");error=L["ErrorGenerate"];}
         finally{busy=Session.IsGeneratingPlan=false;}

@@ -112,7 +112,7 @@ public sealed class StravaIsolationTests : IDisposable
         var a = await Login("a");
         provider.HistoryRows = 250; // one run a day, newest first
         var today = DateTime.UtcNow.Date;
-        var (rows, truncated) = await service.ReadHistoryAsync(a, new DateTimeOffset(today.AddDays(-150), TimeSpan.Zero), default);
+        var (rows, truncated) = await service.ReadHistoryAsync(a, DateOnly.FromDateTime(today).AddDays(-150), default);
         Assert.Equal(2, provider.Queries.Count);
         Assert.All(provider.Queries, q => { Assert.DoesNotContain("after=", q); Assert.Contains("before=", q); Assert.Contains("per_page=100", q); });
         Assert.False(truncated);
@@ -120,7 +120,7 @@ public sealed class StravaIsolationTests : IDisposable
         Assert.Equal(today.AddDays(-150), rows.Min(r => r.LocalStart).Date);
 
         provider.HistoryRows = 1000;
-        (rows, truncated) = await service.ReadHistoryAsync(a, new DateTimeOffset(today.AddDays(-900), TimeSpan.Zero), default);
+        (rows, truncated) = await service.ReadHistoryAsync(a, DateOnly.FromDateTime(today).AddDays(-900), default);
         Assert.True(truncated);
         Assert.Equal(6, provider.Queries.Count);
         Assert.Equal(400, rows.Count);
@@ -128,7 +128,7 @@ public sealed class StravaIsolationTests : IDisposable
 
         provider.WrongAthlete = true;
         var failure = await Assert.ThrowsAsync<StravaException>(() =>
-            service.ReadHistoryAsync(a, new DateTimeOffset(today.AddDays(-30), TimeSpan.Zero), default));
+            service.ReadHistoryAsync(a, DateOnly.FromDateTime(today).AddDays(-30), default));
         Assert.Equal(StravaFailure.Unavailable, failure.Failure);
     }
 

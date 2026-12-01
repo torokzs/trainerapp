@@ -2,10 +2,24 @@ using TrainerApp.Models;
 
 namespace TrainerApp.Services;
 
-public sealed class PlanInputException(string message) : Exception(message);
+public class PlanInputException(string message) : Exception(message);
+
+public sealed record CalendarDraft(Dictionary<int, List<Workout>> Workouts, DateTime? BlockEnd = null, string? Limitation = null);
 
 public static class RaceCalendar
 {
+    private sealed class RehearsalShortfall(string message, CalendarDraft? opening) : PlanInputException(message)
+    {
+        public CalendarDraft? Opening { get; } = opening;
+    }
+
+    public static CalendarDraft Preview(IReadOnlyList<Goal> goals, SchedulePreferences prefs, DateTime today,
+        bool hu, IReadOnlyList<Workout>? completed = null)
+    {
+        try { return new(Build(goals, prefs, today, hu, completed)); }
+        catch (RehearsalShortfall ex) when (ex.Opening != null) { return ex.Opening; }
+    }
+
     public static DateTime Monday(DateTime date) => date.Date.AddDays(-(((int)date.DayOfWeek + 6) % 7));
     internal static int TaperDays(Goal g) => RaceAdvisor.LongRange(g).MinimumRehearsal >= 95 ? 14 : 7;
 
@@ -191,7 +205,7 @@ public static class RaceCalendar
             {
                 int left = (s.Goal.EventDate.Date - s.Date).Days;
                 double factor = s.PostRace ? .53 : s.Phase == TrainingPhase.Taper ? (left <= 6 ? .48 : .70) :
-                    s.Light ? .73 : week % 4 == 0 && week > 0 ? .94 : week % 4 == 1 ? .98 : 1;
+                    s.Light ? .73 : 1;
                 int duration = (int)Math.Floor(s.Minutes * factor);
                 if (duration < 5) continue;
                 if (IsQuality(s.Type) && duration < 15) s.Type = WorkoutType.Easy;
@@ -218,11 +232,18 @@ public static class RaceCalendar
             int minimum = RaceAdvisor.LongRange(g).MinimumRehearsal;
             if (minimum == 0 || (g.EventDate.Date - today).Days <= 28 && g.LongestMinutes >= minimum) continue;
             // A second race of the same sport can share its preparation, but not another sport's long sessions.
-            if (!result.Values.SelectMany(x => x).Concat(recorded).Any(w => w.SportType == g.SportType &&
-                w.WorkoutType == WorkoutType.Long && w.TargetDurationMinutes >= minimum &&
-                (g.EventDate.Date - w.ScheduledDate.Date).Days <= 56 && (g.EventDate.Date - w.ScheduledDate.Date).Days > TaperDays(g)))
-                throw new PlanInputException(T($"{g.Name}: the shared calendar leaves no room for a {minimum}-minute long rehearsal before taper. Change the schedule, choose a priority event, or allow more preparation.",
-                    $"{g.Name}: a közös naptárban nem fér el egy {minimum} perces hosszú próbaedzés a könnyítés előtt. Módosítsd a beosztást, válassz elsődleges versenyt vagy hagyj több felkészülési időt."));
+            var best = result.Values.SelectMany(x => x).Concat(recorded).Where(w => w.SportType == g.SportType &&
+                w.WorkoutType == WorkoutType.Long && (g.EventDate.Date - w.ScheduledDate.Date).Days <= 56 &&
+                (g.EventDate.Date - w.ScheduledDate.Date).Days > TaperDays(g)).Max(w => w.TargetDurationMinutes) ?? 0;
+            if (best >= minimum) continue;
+            var why = T($"{g.Name}: the longest session that fits before taper is {best} min. This planner uses {minimum} min as its minimum rehearsal for this distance, not as a guarantee of readiness.",
+                $"{g.Name}: a könnyítés előtti időszakban {best} perces hosszú edzés fér el. Ennél a távnál a tervező {minimum} percet vár egy próbaedzéstől. Ez tervezési korlát, nem a versenykészség mércéje.");
+            // Only offer the sustainable opening weeks, never a shortened rehearsal labelled as a full race plan.
+            var until = new[] { today.AddDays(27), g.EventDate.Date.AddDays(-TaperDays(g) - 1) }.Min();
+            var first = result[g.Id].Where(w => w.ScheduledDate <= until).OrderBy(w => w.ScheduledDate).ToList();
+            CalendarDraft? opening = goals.Count == 1 && first.Count > 0
+                ? new(new() { [g.Id] = first }, until, why) : null;
+            throw new RehearsalShortfall(why, opening);
         }
         foreach (var list in result.Values) list.Sort((a, b) => a.ScheduledDate.CompareTo(b.ScheduledDate));
         return result;

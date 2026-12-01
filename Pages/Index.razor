@@ -67,6 +67,7 @@
                         }
                     </dl>
                     <p class="sheet-goal"><strong>@T("Goal", "Cél"):</strong> @w.TrainingPlan.Goal.Name</p>
+                    <WorkoutKey Type="w.WorkoutType" Sport="w.SportType" Compact="true" />
                     @if (!string.IsNullOrWhiteSpace(w.Description))
                     {
                         <h3>@T("Why this session?", "Miért ez az edzés?")</h3>

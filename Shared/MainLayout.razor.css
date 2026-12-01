@@ -9,13 +9,11 @@ main {
     min-width: 0;
 }
 
-.sidebar {
-    background: #193e38;
-}
+.sidebar { background: #172f42; color: white; }
 
 .top-row {
-    background-color: #f7f7f7;
-    border-bottom: 1px solid #d6d5d5;
+    background-color: #fff;
+    border-bottom: 1px solid var(--diary-rule);
     justify-content: flex-end;
     min-height: 3.5rem;
     gap: 1.25rem;
@@ -56,10 +54,12 @@ main {
     }
 
     .sidebar {
-        width: 250px;
+        width: clamp(13rem, 19vw, 16rem);
+        flex-shrink: 0;
         height: 100vh;
         position: sticky;
         top: 0;
+        overflow-y: auto;
     }
 
     .top-row {

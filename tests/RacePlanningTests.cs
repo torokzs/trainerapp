@@ -137,6 +137,51 @@ public class RacePlanningTests
         Assert.Null(RaceAdvisor.Assess(g,Schedule(),Start,true).Method);
     }
 
+    [Theory]
+    [InlineData(12,82)]
+    [InlineData(14,83)]
+    public void ReachableMarathonRehearsalFitsWithoutCuttingRecovery(int weeks,int recentLong)
+    {
+        var goal=Event(); goal.EventDate=Start.AddDays(weeks*7+4); goal.LongestMinutes=recentLong; goal.WeeklyMinutes=190;
+        var draft=RaceCalendar.Preview([goal],Schedule(),Start,true);
+        Assert.Null(draft.BlockEnd);
+        var longs=draft.Workouts[goal.Id].Where(w=>w.WorkoutType==WorkoutType.Long).ToList();
+        Assert.Contains(longs,w=>w.TargetDurationMinutes>=120 && (goal.EventDate-w.ScheduledDate).Days is >14 and <=56);
+        Assert.True(longs.Single(w=>w.WeekNumber==4).TargetDurationMinutes<longs.Single(w=>w.WeekNumber==3).TargetDurationMinutes);
+        Assert.All(longs,w=>Assert.True(w.TargetDurationMinutes<=Math.Max(recentLong,longs.Where(x=>x.ScheduledDate<w.ScheduledDate)
+            .Select(x=>x.TargetDurationMinutes!.Value).DefaultIfEmpty().Max())*1.08+1));
+    }
+
+    [Fact]
+    public async Task UnreachableRehearsalRequiresExplicitShortBlockAndKeepsRaceGoal()
+    {
+        using var conn=new SqliteConnection("Data Source=:memory:");await conn.OpenAsync();
+        var factory=new Factory(new DbContextOptionsBuilder<AppDbContext>().UseSqlite(conn).Options);
+        await using var db=factory.CreateDbContext();await db.Database.EnsureCreatedAsync();
+        var today=DateTime.Today;
+        var goal=Event();goal.UserId=1;goal.EventDate=today.AddDays(210);goal.WeeklyMinutes=72;goal.LongestMinutes=60;goal.UsualSessions=2;
+        db.Users.Add(new AppUser{Id=1,StravaAthleteId=100});db.Goals.Add(goal);await db.SaveChangesAsync();
+        var prefs=Schedule();
+        using var http=new HttpClient();
+        var planner=new TrainingPlanGenerator(factory,new AstraPlanningCoach(http,Options.Create(new AzureOpenAISettings()),NullLogger<AstraPlanningCoach>.Instance));
+        var draft=RaceCalendar.Preview([goal],prefs,today,true);
+        Assert.Equal(today.AddDays(27),draft.BlockEnd);
+        Assert.Contains("120 perc",draft.Limitation);
+        await Assert.ThrowsAsync<PlanInputException>(()=>planner.GenerateAsync(1,[goal.Id],prefs,"hu",false,false));
+        Assert.False(await db.TrainingPlans.AnyAsync());
+        await planner.GenerateAsync(1,[goal.Id],prefs,"hu",false,false,openingBlock:true);
+        var plan=await db.TrainingPlans.Include(p=>p.Workouts).SingleAsync();
+        Assert.True(PlanExplanation.Read(plan.AiDescription).OpeningBlock);
+        Assert.Equal(draft.BlockEnd,plan.EndDate);
+        Assert.NotEmpty(plan.Workouts);
+        Assert.All(plan.Workouts,w=>{Assert.InRange(w.ScheduledDate,today,plan.EndDate);Assert.NotEqual(WorkoutType.Race,w.WorkoutType);});
+        Assert.Equal(draft.Workouts[goal.Id].Select(w=>(w.ScheduledDate,w.TargetDurationMinutes)),
+            plan.Workouts.OrderBy(w=>w.ScheduledDate).Select(w=>(w.ScheduledDate,w.TargetDurationMinutes)));
+        Assert.Equal(today.AddDays(210),(await db.Goals.AsNoTracking().SingleAsync()).EventDate);
+        prefs.MaxMinutesPerWeek=30;
+        Assert.Throws<PlanInputException>(()=>RaceCalendar.Preview([goal],prefs,today,false));
+    }
+
     [Fact]
     public void MixedEventsShareOneBudgetAndKeepBothRaceDates()
     {

@@ -1,12 +1,12 @@
 @import url('open-iconic/font/css/open-iconic-bootstrap.min.css');
 
 :root {
-    --diary-paper: #f6f7f2;
-    --diary-ink: #162e2c;
-    --diary-muted: #48605c;
-    --diary-teal: #15584d;
-    --diary-mint: #e4efe8;
-    --diary-rule: #c5d1c9;
+    --diary-paper: #f2f6f8;
+    --diary-ink: #172f42;
+    --diary-muted: #475f6d;
+    --diary-teal: #086357;
+    --diary-mint: #e4f2ee;
+    --diary-rule: #c6d5da;
 }
 
 html, body {
@@ -361,12 +361,50 @@ a, .btn-link {
 }
 
 .planner-page { max-width: 60rem; }
-.planner-heading h1 { max-width: 24ch; margin-bottom: 1.4rem; }
-.planning-steps { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); padding: 0; list-style: none; margin: 0 0 1.8rem; }
-.planning-steps li { border-top: 3px solid var(--diary-rule); color: var(--diary-muted); padding: .6rem .25rem .4rem 0; }
-.planning-steps b { font-size: .8rem; margin-inline-end: .4rem; font-variant-numeric: tabular-nums; }
-.planning-steps .current { border-color: var(--diary-teal); color: var(--diary-ink); font-weight: 750; }
-.planning-steps .past { border-color: #7aa594; }
+.planner-heading { margin: clamp(.5rem, 3cqi, 2rem) 0 1.25rem; }
+.planner-heading h1 { max-width: 25ch; margin: 0; text-wrap: balance; }
+.planner-heading p { color: var(--diary-muted); font-weight: 550; margin: .55rem 0 0; }
+.planner-heading p span { padding-inline: .35rem; color: #6d8491; }
+.step-nav { padding: .75rem; border-top: 1px solid #395164; }
+.step-nav ol { display: grid; gap: .3rem; list-style: none; padding: 0; margin: 0; }
+.step-nav button { display: flex; align-items: center; gap: .7rem; width: 100%; min-height: 46px; border: 0; background: transparent; color: #f2f8fc; border-radius: .55rem; padding: .5rem .85rem; text-align: start; font: inherit; }
+.step-nav button:disabled { color: #b3c5d0; }
+.step-nav button:enabled:hover { background: #29485d; }
+.step-nav button:focus-visible { outline-color: #b6ec8e; }
+.step-nav b { display: grid; place-content: center; width: 1.55rem; height: 1.55rem; border: 1px solid #78909f; border-radius: 50%; font-size: .8rem; }
+.step-nav .current button { color: #172f42; background: #c8eda9; font-weight: 750; }
+.step-nav .current b { background: #172f42; color: white; border-color: transparent; }
+.step-nav .past b { color: #d3efba; border-color: #749680; }
+.planner-sheet { background: white; border: 1px solid var(--diary-rule); border-radius: .85rem; padding: clamp(1rem, 3.5cqi, 2.2rem); margin-block: 0 1.5rem; }
+.planner-sheet > fieldset:first-child { margin-top: 0; }
+.distance-picker, .day-picker { display: flex; flex-wrap: wrap; gap: .35rem; margin: .2rem 0 1.1rem; }
+.distance-picker button, .day-picker label { border: 1px solid #91a7af; color: var(--diary-ink); background: white; border-radius: .45rem; padding: .45rem .8rem; }
+.distance-picker button[aria-pressed=true], .day-picker label:has(:checked) { background: var(--diary-mint); border-color: var(--diary-teal); color: #064e45; }
+.planner-sheet > .event-settings { max-width: none; margin-bottom: 1.6rem; border-bottom: 1px solid var(--diary-rule); }
+.history-disclosure { margin-bottom: 1rem; }
+.block-notice, .event-picker { background: #fff1d2; color: #4a3513; padding: 1.15rem; border-radius: .6rem; margin-bottom: 1rem; }
+.block-notice h2, .event-picker h2 { font-size: 1.35rem; }
+.event-picker button { margin: .25rem; }
+.workout-key { display: flex; align-items: center; gap: .7rem 1rem; flex-wrap: wrap; border-top: 1px solid var(--diary-rule); margin: .5rem 0; padding-block: .75rem; }
+.workout-key svg { color: var(--diary-teal); max-width: 100%; height: auto; }
+.workout-key figcaption { flex: 1 1 15rem; min-width: 0; max-width: 60ch; }
+.workout-key figcaption > * { display: block; }
+.workout-key small { margin-top: .3rem; color: var(--diary-muted); font-size: .8rem; }
+.workout-key.compact { margin: .25rem 0; padding: 0; border: 0; }
+.workout-key.compact svg { width: 6rem; height: 2rem; }
+.session-sheet .workout-key svg { color: #b6ec8e; }
+#season, .week-toolbar h2 { scroll-margin-top: 4.5rem; }
+.calendar-page .week-agenda { background: white; border-radius: .65rem; }
+.calendar-page .agenda-day { padding-inline: .75rem; }
+@media(max-width:640.98px) {
+    .step-nav { padding: .35rem .45rem .5rem; }
+    .step-nav ol { grid-template-columns: repeat(4,minmax(0,1fr)); gap: .15rem; }
+    .step-nav button { flex-direction: column; justify-content: center; gap: .15rem; padding: .3rem .1rem; font-size: .8rem; }
+    .page:has(.step-nav) .sidebar { position: sticky; inset-block-start: 0; z-index: 3; max-height: 65dvh; overflow-y: auto; }
+    .planner-page :is(h1,[role=alert],input,select,button) { scroll-margin-top: 8rem; }
+    .page .content { padding-inline: .9rem !important; }
+    .day-picker label { padding-inline: .55rem; }
+}
 .planner-sheet fieldset { border: 0; border-top: 1px solid var(--diary-rule); padding: 1rem 0; background: transparent; }
 .planner-sheet legend { padding: 0 .6rem 0 0; font-size: clamp(1.35rem, 3cqi, 2rem); letter-spacing: -.025em; }
 .planner-sheet small, .cross-fields small { display: block; font-size: .87rem; font-weight: 400; color: var(--diary-muted); margin: .25rem 0; }
@@ -483,8 +521,6 @@ a, .btn-link {
     .coach-readout { grid-template-columns: repeat(2,minmax(0,1fr)); }
 }
 @container (max-width: 28rem) {
-    .planning-steps li { font-size: .83rem; }
-    .planning-steps b { display: block; }
     .week-breakdown li, .season-facts dt { font-size: .82rem; }
     .strategy, .cycle-overview { padding: .75rem; }
     .wizard-actions .diary-button { flex: 1 1 100%; text-align: center; }

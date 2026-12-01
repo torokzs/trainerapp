@@ -1,12 +1,14 @@
 @page "/plan"
 @inherits DiaryPageBase
 @using System.Globalization
+@inject NavigationManager Nav
 
 <PageTitle>@T("Training calendar", "Edzésnaptár") — TrainerApp</PageTitle>
 
 <div class="diary calendar-page" lang="@L.CurrentLanguage">
     <header class="diary-heading">
         <h1>@T("Training calendar", "Edzésnaptár")</h1>
+        @if (plans.Count>0){<a class="diary-link" href="@($"{new Uri(Nav.Uri).PathAndQuery}#season")">@T("Season & coaching notes","Teljes időszak és edzői magyarázat") ↓</a>}
     </header>
     @if (!Session.IsLoggedIn)
     {
@@ -54,19 +56,9 @@
                 <progress id="plan-progress" max="@Math.Max(1, total)" value="@done"></progress>
             </div>
         </div>
-        @foreach (var p in visiblePlans)
+        @foreach (var p in visiblePlans.Where(p=>PlanExplanation.Read(p.Notes).OpeningBlock))
         {
-            var explanation = PlanExplanation.Read(p.Notes);
-            <section class="cycle-overview">
-                <header class="cycle-header"><div><p>@Sport(p.SportType) · @DateLabel(p.End, "d MMM yyyy", "yyyy. MMM d.")</p>
-                    <h2>@p.Name</h2></div><strong>@TrainingMethodologyInfo.GetDisplayName(p.Method, L.CurrentLanguage == "hu")</strong></header>
-                <SeasonProfile Weeks="@cycles[p.Id]" Baseline="@p.Baseline" OnWeek="OpenWeek" />
-                <div class="coach-readout">
-                    <div><h3>@T("Why this method?", "Miért ez a módszer?")</h3>
-                        <p>@(explanation.LocalRationale ?? explanation.LegacyText ?? T("No method note was saved.","Ehhez a tervhez nincs mentett módszertani jegyzet."))</p></div>
-                    <div><h3>@T("Astra coach", "Astra edzői magyarázat")</h3><p>@CoachText(explanation)</p></div>
-                </div>
-            </section>
+            <p class="block-notice"><b>@p.Name · @T("Opening block", "Kezdőblokk")</b> — @T($"Scheduled through {p.End:yyyy-MM-dd}, not through race day.", $"{p.End:yyyy-MM-dd}-ig szól, nem a versenynapig.") <a href="/goals">@T("Revisit plan","Újratervezés") →</a></p>
         }
         <div class="week-toolbar">
             <h2 tabindex="-1" @ref="weekHeading" aria-live="polite">@WeekLabel()</h2>
@@ -154,6 +146,7 @@
                     {
                         <div @key="w.Id" class="agenda-session @(w.IsCompleted ? "completed-session" : null)">
                             <div class="session-kind @w.WorkoutType.ToString().ToLowerInvariant()">@Sport(w.SportType) · @Kind(w.WorkoutType)</div>
+                            <WorkoutKey Type="w.WorkoutType" Sport="w.SportType" Compact="true" />
                             <h4>@WorkoutTitle(w)</h4>
                             <p class="session-target">
                                 @if (w.TargetDurationMinutes is int minutes)
@@ -172,6 +165,7 @@
                             <details>
                                 <summary>@T("Details", "Részletek")</summary>
                                 <p>@w.Description</p>
+                                <WorkoutKey Type="w.WorkoutType" Sport="w.SportType" />
                                 @if (!string.IsNullOrWhiteSpace(w.TargetPace))
                                 {
                                     <p>@(w.SportType == SportType.Run ? T("Pace", "Tempó") : T("Speed", "Sebesség")): @w.TargetPace</p>
@@ -188,6 +182,22 @@
                             }
                         </div>
                     }
+                </section>
+            }
+        </div>
+        <div id="season" tabindex="-1">
+            @foreach (var p in visiblePlans)
+            {
+                var explanation = PlanExplanation.Read(p.Notes);
+                <section class="cycle-overview">
+                    <header class="cycle-header"><div><p>@Sport(p.SportType) · @(explanation.OpeningBlock ? T("Block ends", "Blokk vége") : T("Race day", "Versenynap")): @DateLabel(p.End, "d MMM yyyy", "yyyy. MMM d.")</p>
+                        <h2>@p.Name</h2></div><strong>@TrainingMethodologyInfo.GetDisplayName(p.Method, L.CurrentLanguage == "hu")</strong></header>
+                    <SeasonProfile Weeks="@cycles[p.Id]" Baseline="@p.Baseline" OnWeek="OpenWeek" />
+                    <div class="coach-readout">
+                        <div><h3>@T("Why this method?", "Miért ez a módszer?")</h3>
+                            <p>@(explanation.LocalRationale ?? explanation.LegacyText ?? T("No method note was saved.","Ehhez a tervhez nincs mentett módszertani jegyzet."))</p></div>
+                        <div><h3>@T("AI coach", "AI-edzői magyarázat")</h3><p>@CoachText(explanation)</p></div>
+                    </div>
                 </section>
             }
         </div>
@@ -279,10 +289,10 @@
     private string CrossName(CrossSport s)=>CrossTrainingPatterns.Name(s,L.CurrentLanguage=="hu");
     private string CoachText(PlanExplanation e)=>e.Status switch {
         CoachNoteStatus.Available => e.CoachNote!,
-        CoachNoteStatus.NotRequested => T("Not requested for this plan. Select the Astra explanation when planning to receive one.", "Ehhez a tervhez nem kértél AI-magyarázatot. A tervezés Stratégia lépésében jelölheted be."),
+        CoachNoteStatus.NotRequested => T("Not requested for this plan. Select AI notes in the strategy step.", "Ehhez a tervhez nem kértél AI-magyarázatot. A tervezés Stratégia lépésében jelölheted be."),
         CoachNoteStatus.Legacy => T("Older plan: a separate AI explanation was not recorded.", "Korábbi terv: az AI magyarázatát nem mentettük külön."),
-        CoachNoteStatus.Unconfigured => T("Astra is not configured in this environment.", "Az Astra nincs beállítva ebben a környezetben."),
-        _=>T("No Astra explanation was available when this plan was saved. The calendar uses the selected method.", "Mentéskor nem volt elérhető Astra-magyarázat. A naptár a választott módszer szerint készült.") };
+        CoachNoteStatus.Unconfigured => T("AI notes are unavailable in this environment.", "Az AI-magyarázat ebben a környezetben nem elérhető."),
+        _=>T("AI notes were unavailable when this plan was saved. The calendar uses the selected method.", "Mentéskor nem volt elérhető az AI-magyarázat. A naptár a választott módszer szerint készült.") };
     private string CompletionLabel(Workout w) => w.IsCompleted ? T("Undo completion", "Teljesítés visszavonása") : T("Complete", "Teljesítés");
     private static bool NeedsDuration(Workout w) => w.WorkoutType is not (WorkoutType.Rest or WorkoutType.Race);
 

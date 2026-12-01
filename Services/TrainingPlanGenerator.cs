@@ -12,7 +12,7 @@ public class TrainingPlanGenerator(IDbContextFactory<AppDbContext> factory, Astr
         coach.RecognizeAsync(entries, ct);
 
     public async Task GenerateAsync(int userId, IReadOnlyCollection<int> ids, SchedulePreferences prefs, string language,
-        bool requestCoach, bool replaceLegacy, StravaHistory? history = null)
+        bool requestCoach, bool replaceLegacy, StravaHistory? history = null, bool openingBlock = false)
     {
         var hu = language == "hu";
         string T(string en, string magyar) => hu ? magyar : en;
@@ -27,7 +27,10 @@ public class TrainingPlanGenerator(IDbContextFactory<AppDbContext> factory, Astr
         var today = DateTime.Today;
         var completed = all.Where(g => g.TrainingPlan is { ManualBaseline: true })
             .SelectMany(g => g.TrainingPlan!.Workouts).Where(w => w.IsCompleted).ToList();
-        var schedule = RaceCalendar.Build(selected, prefs, today, hu, completed);
+        var draft = RaceCalendar.Preview(selected, prefs, today, hu, completed);
+        if (openingBlock != draft.BlockEnd.HasValue)
+            throw new PlanInputException(draft.Limitation ?? T("Review the updated full calendar before saving.", "Mentés előtt nézd át a frissített teljes naptárt."));
+        var schedule = draft.Workouts;
         prefs.CrossTrainingFrom = prefs.CrossTraining.Count > 0 ? today : null;
         var retained = completed.Where(w => w.ScheduledDate >= today && ids.Contains(w.TrainingPlan.GoalId))
             .ToLookup(w => w.TrainingPlan.GoalId);
@@ -58,13 +61,13 @@ public class TrainingPlanGenerator(IDbContextFactory<AppDbContext> factory, Astr
             plan.Methodology = advice.Method!.Value;
             plan.Name = g.Name;
             if (!keepStart) plan.StartDate = today;
-            plan.EndDate = g.EventDate.Date;
+            plan.EndDate = draft.BlockEnd ?? g.EventDate.Date;
             plan.WeeklyVolumes = null;
             var (status, note) = requestCoach
                 ? await coach.ExplainAsync(g, selected, prefs, advice.Method.Value, today, hu,
-                    schedule[g.Id].Concat(retained[g.Id]), jointCalendar, history)
+                    schedule[g.Id].Concat(retained[g.Id]), jointCalendar, history, draft.BlockEnd)
                 : (CoachNoteStatus.NotRequested, null);
-            plan.AiDescription = PlanExplanation.Store(advice.Reason + "\n" + advice.Limitation, status, note);
+            plan.AiDescription = PlanExplanation.Store(advice.Reason + "\n" + (draft.Limitation ?? advice.Limitation), status, note, openingBlock);
             g.SchedulePreferencesJson = prefs.ToJson();
             plan.Workouts.AddRange(schedule[g.Id]);
         }

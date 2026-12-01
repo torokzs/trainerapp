@@ -38,7 +38,7 @@ public sealed class StravaHistoryService(StravaService strava, IMemoryCache cach
     private async Task<StravaHistory> FetchAsync(StravaLogins.Login login)
     {
         var today = DateTime.Today;
-        var after = new DateTimeOffset(today.AddDays(-StravaHistory.Days - 1), TimeSpan.Zero);
+        var after = DateOnly.FromDateTime(today).AddDays(-StravaHistory.Days - 1);
         var (activities, truncated) = await strava.ReadHistoryAsync(login, after, login.Ended);
         return StravaHistory.Build(activities, today, truncated);
     }

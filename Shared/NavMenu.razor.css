@@ -4,12 +4,17 @@
 
 .top-row {
     height: 3.5rem;
-    background-color: rgba(0,0,0,0.4);
+    border-bottom: 1px solid #395164;
 }
 
 .navbar-brand {
-    font-size: 1.1rem;
+    font-size: 1.15rem;
+    font-weight: 720;
+    display: inline-flex;
+    align-items: center;
+    gap: .55rem;
 }
+.navbar-brand svg { color: #b6ec8e; }
 
 .oi {
     width: 2rem;
@@ -41,7 +46,7 @@
     }
 
 .nav-item ::deep a.active {
-    background-color: rgba(255,255,255,0.25);
+    background-color: #314e62;
     color: white;
 }
 
@@ -62,7 +67,6 @@
     
     .nav-scrollable {
         /* Allow sidebar to scroll for tall menus */
-        height: calc(100vh - 3.5rem);
-        overflow-y: auto;
+        padding-bottom: .5rem;
     }
 }

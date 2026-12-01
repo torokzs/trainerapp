@@ -2,8 +2,8 @@
 @inject LocalizationService L
 @inject TrainingPlanGenerator Planner
 
-<details class="cross-editor field-extras" open="@(Slots.Count>0)">
-    <summary>@T("Regular cross-training (optional)", "Rendszeres keresztedzés (opcionális)")</summary>
+<details class="cross-editor field-extras">
+    <summary>@T($"Manage cross-training ({Slots.Count} fixed sessions)", $"Keresztedzések szerkesztése ({Slots.Count} fix alkalom)")</summary>
     <p>@T("A basketball game and a Pilates class can feel very different. Record the effort you actually felt; neither replaces a long run or ride.", "Egy kosármeccs és egy Pilates-óra egészen más terhelés lehet. A saját érzetedet add meg; egyik sem helyettesíti a hosszú futást vagy tekerést.")</p>
     @if (Slots.Count>0)
     {
@@ -49,10 +49,10 @@
         <div class="wizard-actions"><button class="diary-button secondary" disabled="@(busy || Entries.Count<2)" @onclick="Local">@T("Find weekly patterns locally","Ismétlődések keresése helyben")</button>
             @if (Planner.CoachAvailable)
             {
-                <button class="diary-button secondary" disabled="@(busy || Entries.Count<2)" @onclick="Recognize">@T("Send these entries to Astra for recognition","Ezeket a bejegyzéseket elemezze az Astra")</button>
+                <button class="diary-button secondary" disabled="@(busy || Entries.Count<2)" @onclick="Recognize">@T("Find weekly patterns with AI","Ismétlődések keresése AI-val")</button>
             }
         </div>
-        @if (Planner.CoachAvailable){<p class="diary-note">@T("Astra receives only sport, relative timing, minutes and effort from these entries — no names, dates or routes.", "Az Astra csak a bejegyzések sportágát, relatív időzítését, perceit és erőfeszítését kapja meg — nevet, dátumot, útvonalat nem.")</p>}
+        @if (Planner.CoachAvailable){<p class="diary-note">@T("AI receives only sport, relative timing, minutes and effort — no names, dates or routes.", "Az AI csak a sportágat, a relatív időzítést, a perceket és az erőfeszítést kapja meg. Nevet, dátumot és útvonalat nem.")</p>}
     }
     <p role="status">@message</p>
     @foreach(var slot in suggestions)
@@ -104,10 +104,10 @@
     void Local()=>Show(CrossTrainingPatterns.Detect(Entries));
     async Task Recognize()
     {
-        busy=true;suggestions.Clear();message=T("Astra is comparing the entries…","Az Astra összeveti a bejegyzéseket…");
+        busy=true;suggestions.Clear();message=T("AI is comparing the entries…","Az AI összeveti a bejegyzéseket…");
         try{Show(await Planner.RecognizeCrossTrainingAsync(Entries.ToArray(),lifetime.Token));}
         catch(OperationCanceledException) when(lifetime.IsCancellationRequested){}
-        catch(PlanInputException){message=T("Astra couldn't verify the patterns. Use local recognition or reserve a day yourself.","Az Astra nem tudta megerősíteni a mintát. Keresd helyben az ismétlődést, vagy adj meg fix heti napot.");}
+        catch(PlanInputException){message=T("AI couldn't verify the patterns. Use local recognition or reserve a day yourself.","Az AI nem tudta megerősíteni a mintát. Keresd helyben az ismétlődést, vagy adj meg fix heti napot.");}
         finally{busy=false;}
     }
     public void Dispose(){lifetime.Cancel();lifetime.Dispose();}

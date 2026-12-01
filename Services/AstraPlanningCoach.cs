@@ -13,15 +13,16 @@ public sealed class AstraPlanningCoach(HttpClient http, IOptions<AzureOpenAISett
 
     internal async Task<(CoachNoteStatus Status, string? Note)> ExplainAsync(Goal goal, IReadOnlyList<Goal> selected,
         SchedulePreferences prefs, TrainingMethodology method, DateTime today, bool hu,
-        IEnumerable<Workout> eventCalendar, IEnumerable<Workout> jointCalendar, StravaHistory? strava = null)
+        IEnumerable<Workout> eventCalendar, IEnumerable<Workout> jointCalendar, StravaHistory? strava = null, DateTime? blockEnd = null)
     {
         if (!IsConfigured) return (CoachNoteStatus.Unconfigured, null);
         var firstMonday = RaceCalendar.Monday(today);
-        var rows = eventCalendar.Where(w => w.ScheduledDate >= today && w.ScheduledDate <= goal.EventDate.Date)
+        var end = blockEnd ?? goal.EventDate.Date;
+        var rows = eventCalendar.Where(w => w.ScheduledDate >= today && w.ScheduledDate <= end)
             .OrderBy(w => w.ScheduledDate).ToLookup(w => RaceCalendar.Monday(w.ScheduledDate));
-        var jointWeeks = jointCalendar.Where(w => w.ScheduledDate >= today)
+        var jointWeeks = jointCalendar.Where(w => w.ScheduledDate >= today && w.ScheduledDate <= end)
             .ToLookup(w => RaceCalendar.Monday(w.ScheduledDate));
-        var weekCount = (RaceCalendar.Monday(goal.EventDate) - firstMonday).Days / 7 + 1;
+        var weekCount = (RaceCalendar.Monday(end) - firstMonday).Days / 7 + 1;
         // An allowlist, not entity serialization: even manual workouts may contain identifying free text.
         var history = selected.GroupBy(g => g.SportType).Select(group =>
         {
@@ -46,11 +47,12 @@ public sealed class AstraPlanningCoach(HttpClient http, IOptions<AzureOpenAISett
             confirmedWeeklyOtherTraining = prefs.CrossTraining.Select(s =>
                 new { dayMondayIsOne = s.Day + 1, sport = s.Sport.ToString(), minutes = s.Minutes, selfRatedEffort = s.Effort }),
             selectedMethod = method.ToString(),
+            openingBlockOnly = blockEnd.HasValue,
             scheduledWeeksForThisEvent = Enumerable.Range(0, weekCount).Select(n =>
             {
                 var week = firstMonday.AddDays(n * 7);
                 var sessions = rows[week];
-                return new { week = n + 1, partialForThisEvent = week < today || week.AddDays(6) > goal.EventDate.Date,
+                return new { week = n + 1, partialForThisEvent = week < today || week.AddDays(6) > end,
                     jointCalendarBySport = jointWeeks[week].GroupBy(w => w.SportType).Select(group => new {
                         sport = group.Key.ToString(),
                         trainingMinutesExcludingRaces = group.Where(w => w.WorkoutType is not (WorkoutType.Rest or WorkoutType.Race)).Sum(w => w.TargetDurationMinutes),
@@ -74,6 +76,7 @@ public sealed class AstraPlanningCoach(HttpClient http, IOptions<AzureOpenAISett
             Explain the progression using two actual numbered weeks and their scheduled minutes or key sessions, if present.
             A partial or empty week is not proof of inadequate training. Race duration may be unknown and is excluded from training totals.
             Describe only the supplied calendar for this event. Do not prescribe or alter sessions, infer measurements, or promise outcomes.
+            When openingBlockOnly is true this is only an introductory block, not preparation through race day. Do not suggest race readiness.
             """;
         return await CompleteAsync(instruction, JsonSerializer.Serialize(profile), CancellationToken.None);
     }
@@ -117,7 +120,7 @@ public sealed class AstraPlanningCoach(HttpClient http, IOptions<AzureOpenAISett
     internal async Task<IReadOnlyList<CrossTrainingSlot>> RecognizeAsync(IReadOnlyList<CrossTrainingEntry> entries, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        if (!IsConfigured) throw new PlanInputException("Astra is not configured. Use local recognition or enter the sessions manually.");
+        if (!IsConfigured) throw new PlanInputException("AI is not configured. Use local recognition or enter the sessions manually.");
         if (entries.Count is < 2 or > CrossTrainingPatterns.MaxEntries ||
             entries.Any(e => e == null || !CrossTrainingPatterns.Valid(e, DateTime.Today)) ||
             entries.DistinctBy(e => (e.Date.Date, e.Sport)).Count() != entries.Count)
@@ -141,14 +144,14 @@ public sealed class AstraPlanningCoach(HttpClient http, IOptions<AzureOpenAISett
         var (status, text) = await CompleteAsync(instruction, prompt, ct);
         if (status != CoachNoteStatus.Available)
             throw new PlanInputException(status == CoachNoteStatus.Unavailable
-                ? "Astra is temporarily unavailable. Try again later or use local recognition."
-                : "Astra could not return a usable result. Use local recognition or enter the sessions manually.");
+                ? "AI is temporarily unavailable. Try again later or use local recognition."
+                : "AI could not return a usable result. Use local recognition or enter the sessions manually.");
         return ReadSlots(text!, candidates);
     }
 
     private static IReadOnlyList<CrossTrainingSlot> ReadSlots(string text, IReadOnlyList<CrossTrainingSlot> candidates)
     {
-        var invalid = new PlanInputException("Astra returned an invalid or unobserved suggestion. Use local recognition or enter the sessions manually.");
+        var invalid = new PlanInputException("AI returned an invalid or unobserved suggestion. Use local recognition or enter the sessions manually.");
         try
         {
             using var json = JsonDocument.Parse(text);

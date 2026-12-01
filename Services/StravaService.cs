@@ -80,9 +80,9 @@ public sealed class StravaService(HttpClient http, IOptions<StravaSettings> opti
     // Recent training facts for planning; titles, ids, routes and streams are dropped while reading.
     // Read newest first (no `after`, which would sort oldest first), so a page cap can only drop the oldest weeks.
     public async Task<(IReadOnlyList<StravaHistoryActivity> Activities, bool Truncated)> ReadHistoryAsync(
-        StravaLogins.Login login, DateTimeOffset after, CancellationToken ct)
+        StravaLogins.Login login, DateOnly after, CancellationToken ct)
     {
-        var cutoff = after.UtcDateTime.Date;
+        var cutoff = after.ToDateTime(TimeOnly.MinValue);
         long before = DateTimeOffset.UtcNow.AddDays(2).ToUnixTimeSeconds();
         var (rows, full) = await ReadPagesAsync(login,
             page => $"{Host}/api/v3/athlete/activities?before={before}&page={page}&per_page={HistoryPageSize}",
